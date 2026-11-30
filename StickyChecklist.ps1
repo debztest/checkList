@@ -855,6 +855,7 @@ function New-AddButton([string]$text) {
     $b = New-Object System.Windows.Forms.Button
     $b.Text = $text
     $b.FlatStyle = 'Flat'
+    $b.FlatAppearance.BorderSize = 0   # 枠なし（色だけで見分ける）
     $b.Font = $fontBar
     $b.Cursor = 'Hand'
     $b.TabStop = $false
@@ -876,7 +877,7 @@ $addHost.Controls.Add($btnAddPersonal)
 $addHost.Controls.Add($btnAddGap)
 $addHost.Controls.Add($btnAddShared)
 
-# ボタンの色: 共有は全員なら青・共有先を選んだら緑、個人は付箋の色。Enter で使うほうは太枠
+# ボタンの色: 共有は全員なら青・共有先を選んだら緑、個人は付箋の色。Enter で使うほうは説明に出す
 function Update-AddButtons {
     if (-not $btnAddShared) { return }
     $btnAddShared.Enabled = $sharingOn
@@ -884,11 +885,6 @@ function Update-AddButtons {
     $btnAddShared.ForeColor = [System.Drawing.Color]::White
     $btnAddPersonal.BackColor = $barColor
     $btnAddPersonal.ForeColor = [System.Drawing.Color]::Black
-    $on = [System.Drawing.Color]::FromArgb(60, 50, 20)
-    $btnAddShared.FlatAppearance.BorderColor = if ($script:addShared) { $on } else { [System.Drawing.Color]::White }
-    $btnAddShared.FlatAppearance.BorderSize = if ($script:addShared) { 2 } else { 1 }
-    $btnAddPersonal.FlatAppearance.BorderColor = if (-not $script:addShared) { $on } else { [System.Drawing.Color]::DarkGray }
-    $btnAddPersonal.FlatAppearance.BorderSize = if (-not $script:addShared) { 2 } else { 1 }
     $enter = '（Enter でもこちらで追加）'
     $tip.SetToolTip($btnAddShared, $(if ($sharingOn) { "共有して追加（共有先: $(Get-ScopeText $scopeInput.Tag)）$(if ($script:addShared) { $enter })" } else { '設定ファイル（StickyChecklist.ini）の SharedFile を指定すると共有できます' }))
     $tip.SetToolTip($btnAddPersonal, "自分用に追加（他の人には見えません）$(if (-not $script:addShared) { $enter })")
