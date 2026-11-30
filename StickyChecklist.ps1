@@ -383,10 +383,7 @@ function Get-ScopeText($sel) {
 function Update-ScopeButton($btn) {
     $btn.Text = (Get-ScopeText $btn.Tag) + ' ▾'
     if ($btn.Name -ne 'dlgPicker') { $tip.SetToolTip($btn, '共有範囲: ' + (Get-ScopeText $btn.Tag)) }   # 編集画面のものは付箋本体の説明に登録しない
-    if ($tglShare -and $btn -eq $scopeInput) {   # 入力欄の「共有」も、共有先を選んだら緑
-        $tglShare.Name = if ($btn.Tag.Count -gt 0) { 'sharePart' } else { 'share' }
-        $tglShare.Invalidate()
-    }
+    if ($btn -eq $scopeInput -and (Get-Command Update-AddButtons -ErrorAction SilentlyContinue)) { Update-AddButtons }   # 「共有」ボタンも、共有先を選んだら緑
 }
 
 function New-ScopePicker {
@@ -848,20 +845,54 @@ $inputHost = New-InputHost $txtInput
 $inputHost.Dock = 'Fill'
 
 # 案件名欄は入力欄の幅の約35%（付箋の幅に合わせて伸び縮み）
-$line1.Add_Resize({ $keyHost.Width = [Math]::Max((Z 110), [Math]::Min((Z 240), [int](($line1.Width - $btnAdd.Width) * 0.35))) })
+$line1.Add_Resize({
+    $keyHost.Width = [Math]::Max((Z 110), [Math]::Min((Z 240), [int](($line1.Width - $addHost.Width) * 0.35)))
+    $btnAddShared.Height = [int]($addHost.ClientSize.Height / 2)
+})
 
-$btnAdd = New-Object System.Windows.Forms.Button
-$btnAdd.Text = '追加'
-$btnAdd.Dock = 'Right'
-$btnAdd.Width = 48
-$btnAdd.FlatStyle = 'Flat'
-$btnAdd.BackColor = $barColor
-$btnAdd.Font = $fontBar
-$btnAdd.Cursor = 'Hand'
+# 追加ボタン: 上が「共有」（共有先の人に共有して追加）、下が「個人」（自分用に追加）。Enter は最後に押したほうで追加
+$script:addShared = $false
+function New-AddButton([string]$text) {
+    $b = New-Object System.Windows.Forms.Button
+    $b.Text = $text
+    $b.FlatStyle = 'Flat'
+    $b.Font = $fontBar
+    $b.Cursor = 'Hand'
+    $b.TabStop = $false
+    return $b
+}
+$btnAddShared = New-AddButton '共有'
+$btnAddShared.Dock = 'Top'
+$btnAddPersonal = New-AddButton '個人'
+$btnAddPersonal.Dock = 'Fill'
+$addHost = New-Object System.Windows.Forms.Panel
+$addHost.Dock = 'Right'
+$addHost.Width = 52
+$addHost.Padding = New-Object System.Windows.Forms.Padding(2, 0, 0, 0)
+$addHost.Controls.Add($btnAddPersonal)
+$addHost.Controls.Add($btnAddShared)
+
+# ボタンの色: 共有は全員なら青・共有先を選んだら緑、個人は付箋の色。Enter で使うほうは太枠
+function Update-AddButtons {
+    if (-not $btnAddShared) { return }
+    $btnAddShared.Enabled = $sharingOn
+    $btnAddShared.BackColor = if (-not $sharingOn) { [System.Drawing.Color]::Gainsboro } elseif ($scopeInput.Tag.Count -gt 0) { $sharePartColor } else { $shareColor }
+    $btnAddShared.ForeColor = [System.Drawing.Color]::White
+    $btnAddPersonal.BackColor = $barColor
+    $btnAddPersonal.ForeColor = [System.Drawing.Color]::Black
+    $on = [System.Drawing.Color]::FromArgb(60, 50, 20)
+    $btnAddShared.FlatAppearance.BorderColor = if ($script:addShared) { $on } else { [System.Drawing.Color]::White }
+    $btnAddShared.FlatAppearance.BorderSize = if ($script:addShared) { 2 } else { 1 }
+    $btnAddPersonal.FlatAppearance.BorderColor = if (-not $script:addShared) { $on } else { [System.Drawing.Color]::DarkGray }
+    $btnAddPersonal.FlatAppearance.BorderSize = if (-not $script:addShared) { 2 } else { 1 }
+    $enter = '（Enter でもこちらで追加）'
+    $tip.SetToolTip($btnAddShared, $(if ($sharingOn) { "共有して追加（共有先: $(Get-ScopeText $scopeInput.Tag)）$(if ($script:addShared) { $enter })" } else { '設定ファイル（StickyChecklist.ini）の SharedFile を指定すると共有できます' }))
+    $tip.SetToolTip($btnAddPersonal, "自分用に追加（他の人には見えません）$(if (-not $script:addShared) { $enter })")
+}
 
 $line1.Controls.Add($inputHost)
 $line1.Controls.Add($keyHost)
-$line1.Controls.Add($btnAdd)
+$line1.Controls.Add($addHost)
 
 $line2 = New-Object System.Windows.Forms.Panel
 $line2.Dock = 'Top'
@@ -953,11 +984,6 @@ $scopeHost.Dock = 'Fill'
 $scopeHost.Padding = New-Object System.Windows.Forms.Padding(0, 2, 4, 2)   # ボタンの高さが 26 未満だと文字が消える
 $scopeHost.Controls.Add($scopeInput)
 
-$tglShare = New-Badge 'share' $false
-$tglShare.Dock = 'Right'
-$tglShare.Cursor = 'Hand'
-$tglShare.Add_Click({ if ($tglShare.Enabled) { $tglShare.Tag = -not [bool]$tglShare.Tag; $tglShare.Invalidate() } })
-
 $tglImportant = New-Badge 'imp' $false
 $tglImportant.Dock = 'Right'
 $tglImportant.Cursor = 'Hand'
@@ -966,17 +992,13 @@ $tglImportant.Add_Click({ $tglImportant.Tag = -not [bool]$tglImportant.Tag; $tgl
 
 $line3.Controls.Add($scopeHost)
 $line3.Controls.Add($lblShare)
-$line3.Controls.Add($tglShare)
 $line3.Controls.Add($tglImportant)
 
-if ($sharingOn) {
-    $tip.SetToolTip($tglShare, '共有（ONにすると共有先の人に共有して追加）')
-} else {
-    $tglShare.Enabled = $false
+if (-not $sharingOn) {
     $scopeInput.Enabled = $false
     $lblShare.ForeColor = [System.Drawing.Color]::Gray
-    $tip.SetToolTip($tglShare, '設定ファイル（StickyChecklist.ini）の SharedFile を指定すると共有できます')
 }
+Update-AddButtons
 
 # Top 同士は後から追加したものが上
 $bottom.Controls.Add($line3)
@@ -1011,8 +1033,6 @@ function Reset-InputOptions {
     $chkTime.Checked = $false
     $tglImportant.Tag = $false
     $tglImportant.Invalidate()
-    $tglShare.Tag = $false
-    $tglShare.Invalidate()
     Set-PickerScope $scopeInput @()
     $cmbInAssignee.Text = $script:me
 }
@@ -1112,17 +1132,66 @@ $sortMenu.Add_Opening({
 
 # ---------- ファイルの読み書き ----------
 # 文字列は1行に収めて保存する（改行→\n、タブ→\t、\→\\）
-function ConvertTo-Field([string]$s) {
-    if ($null -eq $s) { return '' }
-    return $s.Replace('\', '\\').Replace("`t", '\t').Replace("`r`n", '\n').Replace("`n", '\n').Replace("`r", '\n')
+# 項目が100件を超えると PowerShell で1文字ずつ変換するのに数秒かかるので、変換は C# で行う
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections;
+using System.Text;
+public static class ItemCodec {
+    public static string Enc(string s) {
+        if (s == null) return "";
+        return s.Replace("\\", "\\\\").Replace("\t", "\\t").Replace("\r\n", "\\n").Replace("\n", "\\n").Replace("\r", "\\n");
+    }
+    public static string Dec(string s) {
+        if (string.IsNullOrEmpty(s)) return "";
+        if (s.IndexOf('\\') < 0) return s;
+        var sb = new StringBuilder(s.Length);
+        for (int i = 0; i < s.Length; i++) {
+            char c = s[i];
+            if (c == '\\' && i + 1 < s.Length) {
+                char n = s[++i];
+                if (n == 'n') sb.Append("\r\n"); else if (n == 't') sb.Append('\t'); else sb.Append(n);
+            } else sb.Append(c);
+        }
+        return sb.ToString();
+    }
+    public static string Line(IDictionary rec, string[] names) {
+        var parts = new string[names.Length];
+        for (int i = 0; i < names.Length; i++) parts[i] = Enc(Convert.ToString(rec[names[i]]));
+        return string.Join("\t", parts);
+    }
+    // v2 形式の行 → 項目（大文字小文字を区別しないハッシュテーブル）の一覧
+    public static ArrayList ParseV2(string content, string[] names) {
+        var list = new ArrayList();
+        foreach (string raw in content.Split('\n')) {
+            string line = raw.TrimEnd('\r');
+            if (line.Trim().Length == 0 || line.StartsWith("#")) continue;
+            string[] p = line.Split('\t');
+            if (p.Length < 8) continue;
+            var h = new Hashtable(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < names.Length; i++) h[names[i]] = i < p.Length ? Dec(p[i]) : "";
+            if (string.IsNullOrEmpty((string)h["id"])) h["id"] = Guid.NewGuid().ToString("N").Substring(0, 12);
+            if (((string)h["text"] + (string)h["key"]).Trim().Length > 0) list.Add(h);
+        }
+        return list;
+    }
+    public static string ToText(IEnumerable records, string[] names, string[] header) {
+        var sb = new StringBuilder();
+        foreach (string h in header) sb.AppendLine(h);
+        foreach (object r in records) {
+            IDictionary d = r as IDictionary;
+            if (d == null && r != null) {   // PowerShell の包み（PSObject）なら中身を取り出す
+                var bo = r.GetType().GetProperty("BaseObject");
+                if (bo != null) d = bo.GetValue(r, null) as IDictionary;
+            }
+            if (d != null) sb.AppendLine(Line(d, names));
+        }
+        return sb.ToString();
+    }
 }
-function ConvertFrom-Field([string]$s) {
-    if (-not $s) { return '' }
-    return [regex]::Replace($s, '\\(.)', [System.Text.RegularExpressions.MatchEvaluator]{
-        param($m)
-        switch ($m.Groups[1].Value) { 'n' { "`r`n" } 't' { "`t" } default { $m.Groups[1].Value } }
-    })
-}
+'@
+function ConvertTo-Field([string]$s) { return [ItemCodec]::Enc($s) }
+function ConvertFrom-Field([string]$s) { return [ItemCodec]::Dec($s) }
 
 $fileHeader = @(
     '#StickyChecklist v2',
@@ -1144,26 +1213,17 @@ function Split-KeyTitle([string]$text) {
 function ConvertFrom-ItemText([string]$content) {
     $list = New-Object System.Collections.ArrayList
     if (-not $content) { return ,$list }
-    $lines = $content -split "`r?`n"
-    $v2 = ($lines.Count -gt 0 -and $lines[0].StartsWith('#StickyChecklist v2'))
-    foreach ($line in $lines) {
+    if ($content.StartsWith('#StickyChecklist v2')) { return ,([ItemCodec]::ParseV2($content, [string[]]$fieldNames)) }
+    # 旧形式: 完了 TAB 重要 TAB 期日 TAB 内容 TAB 詳細メモ（内容だけの行も可）
+    foreach ($line in ($content -split "`r?`n")) {
         if ($line.Trim() -eq '' -or $line.StartsWith('#')) { continue }
-        if ($v2) {
-            $p = $line.Split("`t")
-            if ($p.Count -lt 8) { continue }
-            $rec = @{}
-            for ($i = 0; $i -lt $fieldNames.Count; $i++) { $rec[$fieldNames[$i]] = if ($i -lt $p.Count) { ConvertFrom-Field $p[$i] } else { '' } }
-            if (-not $rec.id) { $rec.id = New-Id }
-        } else {
-            # 旧形式: 完了 TAB 重要 TAB 期日 TAB 内容 TAB 詳細メモ（内容だけの行も可）
-            $p = $line.Split("`t", 5)
-            if ($p.Count -lt 4) { $p = @('0', '0', '', $line.Trim()) }
-            $kt = Split-KeyTitle $p[3]
-            $rec = @{
-                id = New-Id; done = $p[0].Trim(); important = $p[1].Trim(); due = $p[2].Trim(); time = ''; status = ''
-                key = $kt[0]; text = $kt[1]; memo = $(if ($p.Count -ge 5) { ConvertFrom-Field $p[4] } else { '' })
-                owner = ''; scope = ''; updatedAt = ''; updatedBy = ''; note = ''; files = ''; createdAt = ''; assignee = ''; subAssignee = ''
-            }
+        $p = $line.Split("`t", 5)
+        if ($p.Count -lt 4) { $p = @('0', '0', '', $line.Trim()) }
+        $kt = Split-KeyTitle $p[3]
+        $rec = @{
+            id = New-Id; done = $p[0].Trim(); important = $p[1].Trim(); due = $p[2].Trim(); time = ''; status = ''
+            key = $kt[0]; text = $kt[1]; memo = $(if ($p.Count -ge 5) { ConvertFrom-Field $p[4] } else { '' })
+            owner = ''; scope = ''; updatedAt = ''; updatedBy = ''; note = ''; files = ''; createdAt = ''; assignee = ''; subAssignee = ''
         }
         if (($rec.text + $rec.key).Trim() -ne '') { $list.Add($rec) | Out-Null }
     }
@@ -1171,14 +1231,11 @@ function ConvertFrom-ItemText([string]$content) {
 }
 
 function ConvertTo-ItemLine($rec) {
-    return (($fieldNames | ForEach-Object { ConvertTo-Field ([string]$rec[$_]) }) -join "`t")
+    return [ItemCodec]::Line($rec, [string[]]$fieldNames)
 }
 
 function ConvertTo-ItemText($records) {
-    $sb = New-Object System.Text.StringBuilder
-    foreach ($h in $fileHeader) { [void]$sb.AppendLine($h) }
-    foreach ($r in $records) { [void]$sb.AppendLine((ConvertTo-ItemLine $r)) }
-    return $sb.ToString()
+    return [ItemCodec]::ToText([System.Collections.IEnumerable]@($records), [string[]]$fieldNames, [string[]]$fileHeader)
 }
 
 # ファイルを他の人・他の端末と取り合わないように開く（使用中なら少し待つ）。開けなければ $null
@@ -2304,12 +2361,14 @@ function Find-Row([string]$id) {
     return $null
 }
 
-function Add-FromInput {
+# 入力欄の内容を追加する。$shared: 「共有」ボタンなら $true、「個人」ボタンなら $false（Enter は最後に押したほう）
+function Add-FromInput([bool]$shared) {
     $text = ($txtInput.Text -replace "[\t\r\n]+", ' ').Trim()   # 貼り付けた改行は空白に
     $key = ($txtKey.Text -replace "[\t\r\n]+", ' ').Trim()
+    $shared = $sharingOn -and $shared
+    if ($script:addShared -ne $shared) { $script:addShared = $shared; Update-AddButtons }
     if ($text -ne '') {
         $due = if ($dtpDue.Checked) { $dtpDue.Value.Date } elseif ($chkTime.Checked) { (Get-Date).Date } else { $null }   # 時刻だけなら今日
-        $shared = $sharingOn -and [bool]$tglShare.Tag
         $rec = @{
             id = New-Id; done = '0'; important = [string][int][bool]$tglImportant.Tag
             due = $(if ($due) { $due.ToString('yyyy-MM-dd') } else { '' })
@@ -2324,13 +2383,14 @@ function Add-FromInput {
         $row = Add-RowFromRecord $rec $shared
         Set-Dirty $row
         Push-Undo "追加$(Get-ShortName $row.Tag)" (New-UndoItem $row $null (ConvertTo-Record $row))
-        Add-History $row '未着手' '作成'
         Register-KeyUse $key
         Sort-Rows
         Apply-Filter
         if ($row.Visible) { $flow.ScrollControlIntoView($row) }
         $txtInput.Text = ''
         Reset-InputOptions
+        $form.Update()   # 共有フォルダへの書き込み（少し時間がかかる）の前に、追加した行を先に画面に出す
+        Add-History $row '未着手' '作成'
         Clear-MyTyping   # 追加したので「入力中…」を消す
         Save-Data
     }
@@ -3059,7 +3119,8 @@ function Apply-UiScale {
     # 下部の入力欄
     $line1.Height = 2 * $script:zInput.Height + 12   # 2行分
     foreach ($tb in $txtKey, $txtInput) { $tb.Font = $script:zInput; $tb.Tag.Font = $script:zInput }   # Tag は薄い案内文字
-    $btnAdd.Font = $script:zUiBold; $btnAdd.Width = Z 56
+    $btnAddShared.Font = $script:zUiBold; $btnAddPersonal.Font = $script:zUiBold; $addHost.Width = Z 56
+    $btnAddShared.Height = [int]($line1.Height / 2)
     $line2.Height = [Math]::Max((Z 32), $script:zUi.Height + 14)
     $lblDue.Font = $script:zUiBold; $lblDue.Width = Z 40
     $dtpDue.Font = $script:zUi; $dtpDue.Width = Z 132
@@ -3070,12 +3131,12 @@ function Apply-UiScale {
     $line3.Height = [Math]::Max($script:badgeW + 2, $script:zUi.Height + 14)
     $lblShare.Font = $script:zUiBold; $lblShare.Width = Z 52
     $scopeInput.Font = $script:zUi
-    foreach ($g in $tglShare, $tglImportant) { $g.Width = $script:badgeW + 2; $g.Invalidate() }
+    $tglImportant.Width = $script:badgeW + 2; $tglImportant.Invalidate()
     $bottom.Height = $bottom.Padding.Vertical + $line1.Height + $line2.Height + $line3.Height + 2
     $typingBar.Font = $script:zTotals
     $typingBar.Height = $script:zTotals.Height + 8
     $line1.PerformLayout()
-    $keyHost.Width = [Math]::Max((Z 110), [Math]::Min((Z 240), [int](($line1.Width - $btnAdd.Width) * 0.35)))
+    $keyHost.Width = [Math]::Max((Z 110), [Math]::Min((Z 240), [int](($line1.Width - $addHost.Width) * 0.35)))
 }
 
 $zoomFilter = New-Object CtrlWheelFilter
@@ -3752,12 +3813,13 @@ $form.Add_Move({ Hide-Suggestions })
 $form.Add_Resize({ Hide-Suggestions })
 
 # ---------- イベント ----------
-$btnAdd.Add_Click({ Add-FromInput })
+$btnAddShared.Add_Click({ Add-FromInput $true })
+$btnAddPersonal.Add_Click({ Add-FromInput $false })
 $enterAdds = {
     param($s, $e)
     if ($e.KeyCode -eq [System.Windows.Forms.Keys]::Enter) {
         $e.SuppressKeyPress = $true
-        Add-FromInput
+        Add-FromInput $script:addShared   # 最後に押したボタンと同じ（最初は個人）
     }
 }
 $txtInput.Add_KeyDown($enterAdds)
@@ -3778,8 +3840,8 @@ $txtInput.Add_KeyDown({
         $e.Handled = $true; $e.SuppressKeyPress = $true
     }
 })
-# 入力欄で「共有」を ON にして書いているときは「入力中…」を知らせる（自分用の項目は知らせない）
-$inputTyping = { if ($sharingOn -and [bool]$tglShare.Tag -and ($txtInput.Text -or $txtKey.Text)) { Send-Typing '新しい項目' (Get-ScopeString @($scopeInput.Tag)) } }
+# Enter で共有して追加する状態で書いているときは「入力中…」を知らせる（自分用の項目は知らせない）
+$inputTyping = { if ($sharingOn -and $script:addShared -and ($txtInput.Text -or $txtKey.Text)) { Send-Typing '新しい項目' (Get-ScopeString @($scopeInput.Tag)) } }
 $txtInput.Add_TextChanged($inputTyping)
 $txtKey.Add_TextChanged($inputTyping)
 $txtKey.Add_KeyDown({
