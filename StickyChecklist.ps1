@@ -939,24 +939,40 @@ $lblInAssignee.Dock = 'Left'
 $lblInAssignee.Width = 44
 $lblInAssignee.TextAlign = 'MiddleRight'
 
-$cmbInAssignee = New-Object System.Windows.Forms.ComboBox
-$cmbInAssignee.DropDownStyle = 'DropDown'
-$cmbInAssignee.Dock = 'Left'
-$cmbInAssignee.Width = 110
-$cmbInAssignee.Font = $fontDays
-$cmbInAssignee.AutoCompleteMode = 'SuggestAppend'
-$cmbInAssignee.AutoCompleteSource = 'ListItems'
-$tip.SetToolTip($cmbInAssignee, '担当者（Main）。最初は自分。空欄でも自分（作成者）になります')
-function Update-InAssigneeItems {   # メンバーは増えることがあるので、開くたびに作り直す
-    $keep = $cmbInAssignee.Text
-    $cmbInAssignee.Items.Clear()
-    $cmbInAssignee.Items.Add('') | Out-Null
-    foreach ($n in @($script:me) + @(Get-Members)) { if ($n -and -not $cmbInAssignee.Items.Contains($n)) { $cmbInAssignee.Items.Add($n) | Out-Null } }
-    $cmbInAssignee.Text = $keep
+function New-InPersonCombo([string]$tipText) {
+    $c = New-Object System.Windows.Forms.ComboBox
+    $c.DropDownStyle = 'DropDown'
+    $c.Dock = 'Left'
+    $c.Width = 110
+    $c.Font = $fontDays
+    $c.AutoCompleteMode = 'SuggestAppend'
+    $c.AutoCompleteSource = 'ListItems'
+    $tip.SetToolTip($c, $tipText)
+    $c.Add_DropDown({ param($s, $e) Update-InPersonItems $s })
+    return $c
 }
-$cmbInAssignee.Add_DropDown({ Update-InAssigneeItems })
+function Update-InPersonItems($c) {   # メンバーは増えることがあるので、開くたびに作り直す
+    $keep = $c.Text
+    $c.Items.Clear()
+    $c.Items.Add('') | Out-Null
+    foreach ($n in @($script:me) + @(Get-Members)) { if ($n -and -not $c.Items.Contains($n)) { $c.Items.Add($n) | Out-Null } }
+    $c.Text = $keep
+}
+function Update-InAssigneeItems { Update-InPersonItems $cmbInAssignee; Update-InPersonItems $cmbInSub }
+$cmbInAssignee = New-InPersonCombo '担当者（Main）。最初は自分。空欄でも自分（作成者）になります'
 $cmbInAssignee.Text = $script:me
 
+# サブ担当者。最初は空欄（なし）
+$lblInSub = New-Object System.Windows.Forms.Label
+$lblInSub.Text = 'サブ'
+$lblInSub.Font = $fontBar
+$lblInSub.Dock = 'Left'
+$lblInSub.Width = 40
+$lblInSub.TextAlign = 'MiddleRight'
+$cmbInSub = New-InPersonCombo 'サブ担当者（空欄ならなし）'
+
+$line2.Controls.Add($cmbInSub)
+$line2.Controls.Add($lblInSub)
 $line2.Controls.Add($cmbInAssignee)
 $line2.Controls.Add($lblInAssignee)
 $line2.Controls.Add($dtpTime)
@@ -1035,6 +1051,7 @@ function Reset-InputOptions {
     $tglImportant.Invalidate()
     Set-PickerScope $scopeInput @()
     $cmbInAssignee.Text = $script:me
+    $cmbInSub.Text = ''
 }
 
 # ---------- 右クリックメニュー ----------
@@ -1826,11 +1843,38 @@ function Test-RowMatch($t, [string[]]$words) {
         default { $n = [string]$cmbAssign.SelectedItem; $t.assignee -eq $n -or $t.subAssignee -eq $n }   # メンバー（Main・Sub どちらでも）
     }
     if (-not $ok) { return $false }
-    foreach ($w in $words) {   # スペース区切りで複数語（すべて含むもの）。案件・詳細メモ・作成者・ステータス・添付名も対象
-        $hay = $t.label.Text + "`n" + $t.memo.Text + "`n" + $t.owner + "`n" + $t.assignee + "`n" + $t.subAssignee + "`n" + $t.status + "`n" + $t.note + "`n" + ($t.files -join "`n")
-        if ($hay.IndexOf($w, [System.StringComparison]::CurrentCultureIgnoreCase) -lt 0) { return $false }
+    # スペース区切りで複数語（すべて含むもの）。行に見えているもの（案件・内容・担当・ステータス）と、
+    # 見えていない詳細メモ・ステータスの理由・添付名が対象。見えていないところだけで一致した語は、行に「🔍メモ」などの札を出す
+    $t.hitWhere = @()
+    if ($words.Count -eq 0) { return $true }
+    $cmp = [System.StringComparison]::CurrentCultureIgnoreCase
+    $seen = [string]$t.label.Text + "`n" + $t.assignee + "`n" + $t.subAssignee + "`n" + $t.status
+    $hidden = @(@('メモ', [string]$t.memo.Text), @('理由', [string]$t.note), @('添付', ($t.files -join "`n")))
+    $where = New-Object System.Collections.Generic.List[string]
+    foreach ($w in $words) {
+        if ($seen.IndexOf($w, $cmp) -ge 0) { continue }
+        $found = $false
+        foreach ($h in $hidden) {
+            if ($h[1].IndexOf($w, $cmp) -ge 0) { $found = $true; if (-not $where.Contains($h[0])) { $where.Add($h[0]) } }
+        }
+        if (-not $found) { return $false }
     }
+    $t.hitWhere = $where.ToArray()
     return $true
+}
+
+# 検索で見えていないところ（メモ・理由・添付）に一致した行に「🔍メモ」などの札を出す
+function Update-HitTag($row) {
+    $t = $row.Tag
+    $text = if ($t.hitWhere.Count) { '🔍' + ($t.hitWhere -join '・') } else { '' }
+    if ([string]$t.hitLbl.Tag -eq $text) { return }
+    $t.hitLbl.Tag = $text
+    $t.hitLbl.Visible = [bool]$text
+    if ($text) {
+        $t.hitLbl.Width = [System.Windows.Forms.TextRenderer]::MeasureText($text, $script:zTag).Width + 12
+        $tip.SetToolTip($t.hitLbl, "検索した語が、行に見えていない「$($t.hitWhere -join '」「')」に含まれています" + $(if ($t.hitWhere -contains 'メモ') { '（▼で詳細メモを開けます）' }))
+        $t.hitLbl.Invalidate()
+    }
 }
 
 function Apply-Filter {
@@ -1842,6 +1886,7 @@ function Apply-Filter {
         $match = Test-RowMatch $r.Tag $words
         $r.Visible = $match
         $r.Tag.shown = $match
+        Update-HitTag $r
         if ($match) { $shown++ }
     }
     $flow.ResumeLayout()
@@ -2155,6 +2200,24 @@ function New-Row {
             [System.Windows.Forms.TextFormatFlags]'HorizontalCenter, VerticalCenter, NoPadding')
     })
 
+    # 検索の語が行に見えていないところ（メモ・理由・添付）に一致したときの札「🔍メモ」（内容の右）
+    $hitLbl = New-Object System.Windows.Forms.Panel
+    $hitLbl.Dock = 'Right'
+    $hitLbl.Visible = $false
+    $hitLbl.ContextMenuStrip = $menu
+    $hitLbl.Add_Paint({
+        param($s, $e)
+        $txt = [string]$s.Tag
+        if (-not $txt) { return }
+        $h = $script:zTag.Height + 4
+        $y = [Math]::Max(2, $script:rowPad - 1)
+        $b = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(225, 225, 225))
+        $e.Graphics.FillRectangle($b, 2, $y, $s.Width - 4, $h)
+        $b.Dispose()
+        [System.Windows.Forms.TextRenderer]::DrawText($e.Graphics, $txt, $script:zTag, (New-Object System.Drawing.Rectangle(2, $y, ($s.Width - 4), $h)), [System.Drawing.Color]::FromArgb(80, 80, 80),
+            [System.Windows.Forms.TextFormatFlags]'HorizontalCenter, VerticalCenter, NoPadding')
+    })
+
     # 担当（ステータスの左に小さく「Main:〇〇 Sub:〇〇」。自分が担当なら太字の青）
     $roleLbl = New-Object System.Windows.Forms.Label
     $roleLbl.Dock = 'Right'
@@ -2294,6 +2357,7 @@ function New-Row {
     # Dock は後から追加したものが先に配置される
     # 左から: 番号・重要・共有・▼・□・内容 … 📎・ステータス・期日・✎・×   （メモ欄は一番下の全幅）
     $row.Controls.Add($labelHost)
+    $row.Controls.Add($hitLbl)     # 内容の右に「🔍メモ」（検索中だけ）
     $row.Controls.Add($flashLbl)   # □の右に「New」「更新」
     $row.Controls.Add($cb)
     $row.Controls.Add($clip)
@@ -2308,7 +2372,7 @@ function New-Row {
     $row.Controls.Add($num)
     $row.Controls.Add($memoHost)
     $row.Tag = [pscustomobject]@{
-        cb = $cb; label = $label; labelHost = $labelHost; flashLbl = $flashLbl; roleLbl = $roleLbl; edit = $edit; del = $del; clip = $clip; dueBox = $dueBox; statusBox = $statusBox; badge = $badge; shareBadge = $shareBadge
+        cb = $cb; label = $label; labelHost = $labelHost; flashLbl = $flashLbl; hitLbl = $hitLbl; hitWhere = @(); roleLbl = $roleLbl; edit = $edit; del = $del; clip = $clip; dueBox = $dueBox; statusBox = $statusBox; badge = $badge; shareBadge = $shareBadge
         toggle = $toggle; memoHost = $memoHost; memo = $memo; memoInfo = $memoInfo; num = $num
         id = ''; key = ''; text = ''; important = $false; due = $null; time = ''; dueAt = $null; status = '未着手'; note = ''; files = @(); createdAt = ''; assignee = ''; subAssignee = ''
         shared = $false; owner = ''; scope = @(); updatedAt = ''; updatedBy = ''
@@ -2376,10 +2440,12 @@ function Add-FromInput([bool]$shared) {
             status = '未着手'; key = $key; text = $text; memo = ''
             owner = $script:me; scope = $(if ($shared) { if ($scopeInput.Tag.Count -eq 0) { '全員' } else { $scopeInput.Tag -join ',' } } else { '' })
             updatedAt = ''; updatedBy = ''; note = ''; files = ''
-            createdAt = (Get-Date).ToString('yyyy-MM-dd HH:mm'); subAssignee = ''
+            createdAt = (Get-Date).ToString('yyyy-MM-dd HH:mm')
             assignee = ($cmbInAssignee.Text -replace "[\t\r\n,]+", ' ').Trim()   # 既定は自分（記載者）
+            subAssignee = ($cmbInSub.Text -replace "[\t\r\n,]+", ' ').Trim()
         }
         if (-not $rec.assignee) { $rec.assignee = $script:me }   # 空欄なら作成者（自分）
+        if ($rec.subAssignee -eq $rec.assignee) { $rec.subAssignee = '' }   # Main と同じ人はサブにしない
         $row = Add-RowFromRecord $rec $shared
         Set-Dirty $row
         Push-Undo "追加$(Get-ShortName $row.Tag)" (New-UndoItem $row $null (ConvertTo-Record $row))
@@ -3128,7 +3194,9 @@ function Apply-UiScale {
     $chkTime.Width = Z 24
     $dtpTime.Font = $script:zUi; $dtpTime.Width = Z 66
     $lblInAssignee.Font = $script:zUiBold; $lblInAssignee.Width = Z 48
-    $cmbInAssignee.Font = $script:zUi; $cmbInAssignee.Width = Z 120
+    $cmbInAssignee.Font = $script:zUi; $cmbInAssignee.Width = Z 110
+    $lblInSub.Font = $script:zUiBold; $lblInSub.Width = Z 44
+    $cmbInSub.Font = $script:zUi; $cmbInSub.Width = Z 110
     $line3.Height = [Math]::Max($script:badgeW + 2, $script:zUi.Height + 14)
     $lblShare.Font = $script:zUiBold; $lblShare.Width = Z 52
     $scopeInput.Font = $script:zUi
