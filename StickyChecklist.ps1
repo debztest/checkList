@@ -847,10 +847,9 @@ $inputHost.Dock = 'Fill'
 # 案件名欄は入力欄の幅の約35%（付箋の幅に合わせて伸び縮み）
 $line1.Add_Resize({
     $keyHost.Width = [Math]::Max((Z 110), [Math]::Min((Z 240), [int](($line1.Width - $addHost.Width) * 0.35)))
-    $btnAddShared.Height = [int]($addHost.ClientSize.Height / 2)
 })
 
-# 追加ボタン: 上が「共有」（共有先の人に共有して追加）、下が「個人」（自分用に追加）。Enter は最後に押したほうで追加
+# 追加ボタン: 左が「共有」（共有先の人に共有して追加）、右が「個人」（自分用に追加）。Enter は最後に押したほうで追加
 $script:addShared = $false
 function New-AddButton([string]$text) {
     $b = New-Object System.Windows.Forms.Button
@@ -862,14 +861,19 @@ function New-AddButton([string]$text) {
     return $b
 }
 $btnAddShared = New-AddButton '共有'
-$btnAddShared.Dock = 'Top'
+$btnAddShared.Dock = 'Left'
+$btnAddShared.Width = 64
+$btnAddGap = New-Object System.Windows.Forms.Panel   # 2つのボタンのすき間
+$btnAddGap.Dock = 'Left'
+$btnAddGap.Width = 3
 $btnAddPersonal = New-AddButton '個人'
 $btnAddPersonal.Dock = 'Fill'
 $addHost = New-Object System.Windows.Forms.Panel
 $addHost.Dock = 'Right'
-$addHost.Width = 52
-$addHost.Padding = New-Object System.Windows.Forms.Padding(2, 0, 0, 0)
+$addHost.Width = 134
+$addHost.Padding = New-Object System.Windows.Forms.Padding(3, 0, 0, 0)
 $addHost.Controls.Add($btnAddPersonal)
+$addHost.Controls.Add($btnAddGap)
 $addHost.Controls.Add($btnAddShared)
 
 # ボタンの色: 共有は全員なら青・共有先を選んだら緑、個人は付箋の色。Enter で使うほうは太枠
@@ -3119,8 +3123,9 @@ function Apply-UiScale {
     # 下部の入力欄
     $line1.Height = 2 * $script:zInput.Height + 12   # 2行分
     foreach ($tb in $txtKey, $txtInput) { $tb.Font = $script:zInput; $tb.Tag.Font = $script:zInput }   # Tag は薄い案内文字
-    $btnAddShared.Font = $script:zUiBold; $btnAddPersonal.Font = $script:zUiBold; $addHost.Width = Z 56
-    $btnAddShared.Height = [int]($line1.Height / 2)
+    $addFont = New-Object System.Drawing.Font($script:zUiBold.FontFamily, [single]($script:zUiBold.Size * 1.15), [System.Drawing.FontStyle]::Bold)
+    $btnAddShared.Font = $addFont; $btnAddPersonal.Font = $addFont
+    $btnAddShared.Width = Z 64; $btnAddGap.Width = Z 3; $addHost.Width = Z 134
     $line2.Height = [Math]::Max((Z 32), $script:zUi.Height + 14)
     $lblDue.Font = $script:zUiBold; $lblDue.Width = Z 40
     $dtpDue.Font = $script:zUi; $dtpDue.Width = Z 132
