@@ -742,20 +742,90 @@ function Show-StatusFilterMenu {
 }
 $btnStatusFilter.Add_Click({ Show-StatusFilterMenu })
 $cmbShare  = New-FilterCombo '共有' @('すべて', '共有のみ', '自分用のみ', '自分が作成', '他の人が作成') '共有かどうかで絞り込み'
-# 担当での絞り込み（メンバーは開くたびに作り直す）
-$cmbAssign = New-FilterCombo '担当' @('すべて', '自分（Main・Sub）', '自分がMain', '自分がSub', '担当なし') '担当者で絞り込み（Main＝担当者、Sub＝サブ担当者）'
-$script:assignFixed = 5   # 先頭の決まった選択肢の数（その後ろはメンバー名）
-# 担当の選択肢のうしろにメンバー名（自分・Members・項目に出てくる担当者）を並べる。選んでいた名前はそのまま
-function Update-AssignItems {
-    $keep = [string]$cmbAssign.SelectedItem
+# 担当での絞り込み（▾ でチェック付きの一覧。チェックした人が Main か Sub の項目を出す。何も選ばなければすべて。設定は覚えておく）
+$script:assignNames = New-Object System.Collections.Generic.List[string]   # 選んだ人（'*none' は担当なし）
+$script:assignMain = $true    # Main を見る
+$script:assignSub = $true     # Sub を見る
+$btnAssignFilter = New-Object System.Windows.Forms.Button
+$btnAssignFilter.Dock = 'Fill'
+$btnAssignFilter.Margin = New-Object System.Windows.Forms.Padding(0, 2, 3, 0)
+$btnAssignFilter.FlatStyle = 'Flat'
+$btnAssignFilter.FlatAppearance.BorderColor = [System.Drawing.Color]::DarkGray
+$btnAssignFilter.BackColor = [System.Drawing.Color]::White
+$btnAssignFilter.Font = $fontDays
+$btnAssignFilter.TextAlign = 'MiddleLeft'
+$btnAssignFilter.Cursor = 'Hand'
+$btnAssignFilter.TabStop = $false
+
+function Get-AssignLabel([string]$n) {
+    if ($n -eq '*none') { return '担当なし' }
+    if ($n -eq $script:me) { return "自分（$n）" }
+    return $n
+}
+
+function Update-AssignFilterButton {
+    $sel = @($script:assignNames)
+    $what = if ($sel.Count -eq 0) { 'すべて' } elseif ($sel.Count -le 2) { (@($sel | ForEach-Object { if ($_ -eq '*none') { '担当なし' } elseif ($_ -eq $script:me) { '自分' } else { $_ } }) -join '・') } else { "$($sel.Count)件" }
+    $role = if ($sel.Count -and -not ($script:assignMain -and $script:assignSub)) { $(if ($script:assignMain) { '（Main）' } else { '（Sub）' }) } else { '' }
+    $btnAssignFilter.Text = "担当　$what$role ▾"
+    $tip.SetToolTip($btnAssignFilter, '担当者で絞り込み（チェックした人が Main か Sub の項目。何も選ばなければすべて）' +
+        $(if ($sel.Count) { "`n選択中: $((@($sel | ForEach-Object { Get-AssignLabel $_ })) -join '、')　対象: $(@($(if ($script:assignMain) { 'Main' }), $(if ($script:assignSub) { 'Sub' })) -join '・')" } else { '' }))
+}
+
+# 一覧に出す名前: 自分・Members・項目に出てくる担当者・選んでいる名前
+function Get-AssignNames {
     $names = New-Object System.Collections.Generic.List[string]
-    foreach ($n in @($script:me) + @(Get-Members) + @($flow.Controls | ForEach-Object { $_.Tag.assignee; $_.Tag.subAssignee })) {
-        if ($n -and -not $names.Contains([string]$n)) { $names.Add([string]$n) }
+    foreach ($n in @($script:me) + @(Get-Members) + @($flow.Controls | ForEach-Object { $_.Tag.assignee; $_.Tag.subAssignee }) + @($script:assignNames)) {
+        if ($n -and $n -ne '*none' -and -not $names.Contains([string]$n)) { $names.Add([string]$n) }
     }
-    while ($cmbAssign.Items.Count -gt $script:assignFixed) { $cmbAssign.Items.RemoveAt($cmbAssign.Items.Count - 1) }
-    foreach ($n in $names) { $cmbAssign.Items.Add($n) | Out-Null }
-    $i = $cmbAssign.Items.IndexOf($keep)
-    $cmbAssign.SelectedIndex = if ($i -ge 0) { $i } else { 0 }
+    return $names.ToArray()
+}
+
+function Show-AssignFilterMenu {
+    $m = New-Object System.Windows.Forms.ContextMenuStrip
+    foreach ($n in @(Get-AssignNames) + @('*none')) {
+        $mi = New-Object System.Windows.Forms.ToolStripMenuItem((Get-AssignLabel $n))
+        $mi.Tag = $n
+        $mi.Checked = $script:assignNames.Contains($n)
+        $m.Items.Add($mi) | Out-Null
+    }
+    $m.Items.Add('-') | Out-Null
+    $miMain = New-Object System.Windows.Forms.ToolStripMenuItem('Main で探す'); $miMain.Tag = '*main'; $miMain.Checked = $script:assignMain
+    $miSub = New-Object System.Windows.Forms.ToolStripMenuItem('Sub で探す'); $miSub.Tag = '*sub'; $miSub.Checked = $script:assignSub
+    $m.Items.AddRange(@($miMain, $miSub))
+    $m.Items.Add('-') | Out-Null
+    $miAll = New-Object System.Windows.Forms.ToolStripMenuItem('すべて表示（選択を外す）'); $miAll.Tag = '*all'
+    $m.Items.Add($miAll) | Out-Null
+    $m.Add_ItemClicked({
+        param($s, $e)
+        $v = [string]$e.ClickedItem.Tag
+        if ($v -eq '*all') { $script:assignNames.Clear(); $script:assignMain = $true; $script:assignSub = $true }
+        elseif ($v -eq '*main') { $script:assignMain = -not $script:assignMain; if (-not $script:assignMain -and -not $script:assignSub) { $script:assignSub = $true } }   # どちらも外すことはできない
+        elseif ($v -eq '*sub') { $script:assignSub = -not $script:assignSub; if (-not $script:assignMain -and -not $script:assignSub) { $script:assignMain = $true } }
+        elseif ($v) { if ($script:assignNames.Contains($v)) { $script:assignNames.Remove($v) | Out-Null } else { $script:assignNames.Add($v) } }
+        foreach ($it in $s.Items) {
+            if ($it -isnot [System.Windows.Forms.ToolStripMenuItem]) { continue }
+            $tg = [string]$it.Tag
+            if ($tg -eq '*main') { $it.Checked = $script:assignMain }
+            elseif ($tg -eq '*sub') { $it.Checked = $script:assignSub }
+            elseif ($tg -ne '*all') { $it.Checked = $script:assignNames.Contains($tg) }
+        }
+        Update-AssignFilterButton
+        Apply-Filter
+        Save-Data
+    })
+    $m.Add_Closing({ param($s, $e) if ($e.CloseReason -eq [System.Windows.Forms.ToolStripDropDownCloseReason]::ItemClicked) { $e.Cancel = $true } })
+    $m.Show($btnAssignFilter, 0, $btnAssignFilter.Height)
+}
+$btnAssignFilter.Add_Click({ Show-AssignFilterMenu })
+
+# 担当の絞り込みに合うか
+function Test-AssignMatch($t) {
+    if ($script:assignNames.Count -eq 0) { return $true }
+    if ($script:assignNames.Contains('*none') -and -not $t.assignee -and -not $t.subAssignee) { return $true }
+    if ($script:assignMain -and $t.assignee -and $script:assignNames.Contains([string]$t.assignee)) { return $true }
+    if ($script:assignSub -and $t.subAssignee -and $script:assignNames.Contains([string]$t.subAssignee)) { return $true }
+    return $false
 }
 
 $fGrid.Controls.Add($cmbDone, 0, 0)
@@ -764,7 +834,7 @@ $fGrid.Controls.Add($cmbDue, 2, 0)
 $fGrid.Controls.Add($btnStatusFilter, 0, 1)
 $fGrid.SetColumnSpan($btnStatusFilter, 1)
 $fGrid.Controls.Add($cmbShare, 1, 1)
-$fGrid.Controls.Add($cmbAssign, 2, 1)
+$fGrid.Controls.Add($btnAssignFilter, 2, 1)
 
 $filterPanel.Controls.Add($fLine1)
 $filterPanel.Controls.Add($fGrid)
@@ -1833,34 +1903,23 @@ function Test-RowMatch($t, [string[]]$words) {
         default { $true }
     }
     if (-not $ok) { return $false }
-    $ai = $cmbAssign.SelectedIndex
-    $ok = switch ($ai) {
-        0 { $true }
-        1 { $t.assignee -eq $script:me -or $t.subAssignee -eq $script:me }
-        2 { $t.assignee -eq $script:me }
-        3 { $t.subAssignee -eq $script:me }
-        4 { -not $t.assignee -and -not $t.subAssignee }
-        default { $n = [string]$cmbAssign.SelectedItem; $t.assignee -eq $n -or $t.subAssignee -eq $n }   # メンバー（Main・Sub どちらでも）
-    }
-    if (-not $ok) { return $false }
-    # スペース区切りで複数語（すべて含むもの）。行に見えているもの（案件・内容・担当・ステータス）と、
-    # 見えていない詳細メモ・ステータスの理由・添付名が対象。見えていないところだけで一致した語は、行に「🔍メモ」などの札を出す
+    if (-not (Test-AssignMatch $t)) { return $false }
+    # スペース区切りで複数語（どれか1つでも含むもの）。行に見えているもの（案件・内容・担当・ステータス）と、
+    # 見えていない詳細メモ・ステータスの理由・添付名が対象。見えていないところだけで一致した行には「🔍メモ」などの札を出す
     $t.hitWhere = @()
     if ($words.Count -eq 0) { return $true }
     $cmp = [System.StringComparison]::CurrentCultureIgnoreCase
     $seen = [string]$t.label.Text + "`n" + $t.assignee + "`n" + $t.subAssignee + "`n" + $t.status
+    foreach ($w in $words) { if ($seen.IndexOf($w, $cmp) -ge 0) { return $true } }   # 見えているところで一致すれば札なし
     $hidden = @(@('メモ', [string]$t.memo.Text), @('理由', [string]$t.note), @('添付', ($t.files -join "`n")))
     $where = New-Object System.Collections.Generic.List[string]
     foreach ($w in $words) {
-        if ($seen.IndexOf($w, $cmp) -ge 0) { continue }
-        $found = $false
         foreach ($h in $hidden) {
-            if ($h[1].IndexOf($w, $cmp) -ge 0) { $found = $true; if (-not $where.Contains($h[0])) { $where.Add($h[0]) } }
+            if ($h[1].IndexOf($w, $cmp) -ge 0 -and -not $where.Contains($h[0])) { $where.Add($h[0]) }
         }
-        if (-not $found) { return $false }
     }
     $t.hitWhere = $where.ToArray()
-    return $true
+    return ($where.Count -gt 0)
 }
 
 # 検索で見えていないところ（メモ・理由・添付）に一致した行に「🔍メモ」などの札を出す
@@ -1891,14 +1950,15 @@ function Apply-Filter {
     }
     $flow.ResumeLayout()
 
-    $active = $words.Count -gt 0 -or $cmbDone.SelectedIndex -gt 0 -or $cmbImp.SelectedIndex -gt 0 -or $cmbDue.SelectedIndex -gt 0 -or $script:hiddenStatuses.Count -gt 0 -or $cmbShare.SelectedIndex -gt 0 -or $cmbAssign.SelectedIndex -gt 0
+    $active = $words.Count -gt 0 -or $cmbDone.SelectedIndex -gt 0 -or $cmbImp.SelectedIndex -gt 0 -or $cmbDue.SelectedIndex -gt 0 -or $script:hiddenStatuses.Count -gt 0 -or $cmbShare.SelectedIndex -gt 0 -or $script:assignNames.Count -gt 0
     $btnFilter.BackColor = if ($active) { $pinColor } else { $barColor }   # 絞り込み中は色を付ける
     $lblCount.Text = "${shown}/${total}件"
     # 絞り込んでいる項目には色を付ける
     $on = [System.Drawing.Color]::FromArgb(255, 214, 120)
-    foreach ($c in $cmbDone, $cmbImp, $cmbDue, $cmbShare, $cmbAssign) { $c.BackColor = if ($c.SelectedIndex -gt 0) { $on } else { [System.Drawing.Color]::White }; $c.Invalidate() }
+    foreach ($c in $cmbDone, $cmbImp, $cmbDue, $cmbShare) { $c.BackColor = if ($c.SelectedIndex -gt 0) { $on } else { [System.Drawing.Color]::White }; $c.Invalidate() }
     $txtSearch.BackColor = if ($words.Count) { $on } else { [System.Drawing.Color]::White }
     $btnStatusFilter.BackColor = if ($script:hiddenStatuses.Count) { $on } else { [System.Drawing.Color]::White }
+    $btnAssignFilter.BackColor = if ($script:assignNames.Count) { $on } else { [System.Drawing.Color]::White }
     Update-Numbers
     Update-Totals
     $tip.SetToolTip($btnFilter, $(if ($active) { "絞り込み中（${shown}/${total}件表示）" } else { '絞り込み' }))
@@ -1942,9 +2002,11 @@ function Update-Totals {
 
 function Reset-Filter {
     $txtSearch.Text = ''
-    foreach ($c in $cmbDone, $cmbImp, $cmbDue, $cmbShare, $cmbAssign) { $c.SelectedIndex = 0 }
+    foreach ($c in $cmbDone, $cmbImp, $cmbDue, $cmbShare) { $c.SelectedIndex = 0 }
     $script:hiddenStatuses.Clear()
+    $script:assignNames.Clear(); $script:assignMain = $true; $script:assignSub = $true
     Update-StatusFilterButton
+    Update-AssignFilterButton
     Apply-Filter
     Save-Data
 }
@@ -2641,7 +2703,8 @@ function Save-Data {
         zoom = $script:zoom
         filter = [pscustomobject]@{   # 絞り込みの状態（次に起動したときも同じ絞り込みで開く）
             search = $txtSearch.Text; done = $cmbDone.SelectedIndex; imp = $cmbImp.SelectedIndex
-            due = $cmbDue.SelectedIndex; share = $cmbShare.SelectedIndex; assign = [string]$cmbAssign.SelectedItem; open = $filterPanel.Visible
+            due = $cmbDue.SelectedIndex; share = $cmbShare.SelectedIndex; open = $filterPanel.Visible
+            assignNames = @($script:assignNames); assignMain = $script:assignMain; assignSub = $script:assignSub
         }
         keyStats = @($script:keyStats.GetEnumerator() | ForEach-Object { [pscustomobject]@{ key = $_.Key; count = $_.Value.count; last = $_.Value.last } })
     }
@@ -3178,8 +3241,9 @@ function Apply-UiScale {
     $txtSearch.Font = $script:zUi
     $lblCount.Font = $script:zUi
     $btnFilterReset.Font = $script:zUiBold; $btnFilterReset.Width = Z 46
-    foreach ($c in $cmbDone, $cmbImp, $cmbDue, $cmbShare, $cmbAssign) { $c.Font = $script:zUi; $c.ItemHeight = $script:zUi.Height + 4 }
+    foreach ($c in $cmbDone, $cmbImp, $cmbDue, $cmbShare) { $c.Font = $script:zUi; $c.ItemHeight = $script:zUi.Height + 4 }
     $btnStatusFilter.Font = $script:zUi
+    $btnAssignFilter.Font = $script:zUi
     $fGrid.Height = 2 * ($script:zUi.Height + 12)
     $filterPanel.Height = $filterPanel.Padding.Vertical + $fLine1.Height + $fGrid.Height + 4
     # 下部の入力欄
@@ -3956,7 +4020,7 @@ $txtSearch.Add_KeyDown({
     param($s, $e)
     if ($e.KeyCode -eq [System.Windows.Forms.Keys]::Escape) { $e.SuppressKeyPress = $true; $txtSearch.Text = '' }
 })
-foreach ($c in $cmbDone, $cmbImp, $cmbDue, $cmbShare, $cmbAssign) { $c.Add_SelectedIndexChanged({ Apply-Filter; Save-Data }) }
+foreach ($c in $cmbDone, $cmbImp, $cmbDue, $cmbShare) { $c.Add_SelectedIndexChanged({ Apply-Filter; Save-Data }) }
 $btnClose.Add_Click({ $form.Close() })
 $btnPin.Add_Click({ $form.TopMost = -not $form.TopMost; Update-PinButton; Save-Data })
 
@@ -4155,7 +4219,21 @@ if (Test-Path $dataFile) {
                 $i = [int]$pair[1]
                 if ($i -ge 0 -and $i -lt $pair[0].Items.Count) { $pair[0].SelectedIndex = $i }
             }
-            $script:savedAssign = [string]$d.filter.assign   # 担当はメンバーを読み込んだあとで戻す
+            # 担当: 選んだ人と Main・Sub。前の版の 1 つだけ選ぶ形式（assign）も読み替える
+            if ($null -ne $d.filter.assignNames) {
+                foreach ($n in @($d.filter.assignNames)) { if ($n -and -not $script:assignNames.Contains([string]$n)) { $script:assignNames.Add([string]$n) } }
+                if ($null -ne $d.filter.assignMain) { $script:assignMain = [bool]$d.filter.assignMain }
+                if ($null -ne $d.filter.assignSub) { $script:assignSub = [bool]$d.filter.assignSub }
+                if (-not $script:assignMain -and -not $script:assignSub) { $script:assignMain = $true; $script:assignSub = $true }
+            } elseif ($d.filter.assign -and [string]$d.filter.assign -ne 'すべて') {
+                switch ([string]$d.filter.assign) {
+                    '自分（Main・Sub）' { $script:assignNames.Add($script:me) }
+                    '自分がMain' { $script:assignNames.Add($script:me); $script:assignSub = $false }
+                    '自分がSub' { $script:assignNames.Add($script:me); $script:assignMain = $false }
+                    '担当なし' { $script:assignNames.Add('*none') }
+                    default { $script:assignNames.Add([string]$d.filter.assign) }
+                }
+            }
             $filterPanel.Visible = [bool]$d.filter.open
         }
         foreach ($k in @($d.keyStats)) { if ($k.key) { $script:keyStats[[string]$k.key] = [pscustomobject]@{ count = [int]$k.count; last = [string]$k.last } } }
@@ -4163,6 +4241,7 @@ if (Test-Path $dataFile) {
     } catch { }
 }
 Update-StatusFilterButton
+Update-AssignFilterButton
 
 # 旧形式の自分用ファイルは、新しい形式で保存し直す（id を固定するため。元のファイルは .v1.bak に残す）
 if (Test-Path -LiteralPath $personalFile) {
@@ -4180,10 +4259,6 @@ if (Test-Path -LiteralPath $personalFile) {
 Update-FromStore $false -Force -Initial | Out-Null
 Update-FromStore $true -Force -Initial | Out-Null
 Add-KeyStatsFromRows
-# 担当の絞り込み: メンバー名を作り直し、前回の選択を戻す
-Update-AssignItems
-if ($script:savedAssign) { $i = $cmbAssign.Items.IndexOf($script:savedAssign); if ($i -ge 0) { $cmbAssign.SelectedIndex = $i } }
-$cmbAssign.Add_DropDown({ Update-AssignItems })
 
 Sort-Rows
 Apply-Filter
@@ -4220,7 +4295,7 @@ Start-AllWatches
 if ($script:updateSource) { $updateTimer.Start() }
 
 $form.Add_Shown({
-    [NativeDrag]::SetCue($txtSearch.Handle, '単語で検索（スペースで複数語）')
+    [NativeDrag]::SetCue($txtSearch.Handle, '単語で検索（スペースで区切るとどれかを含むもの）')
     Reset-InputOptions   # 日付は画面に出てから入れ直す（先に入れると現在の日付に戻ることがある）
     $txtInput.Focus() | Out-Null
     if ($script:configWarning) {
