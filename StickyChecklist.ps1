@@ -1009,23 +1009,35 @@ $lblInAssignee.Dock = 'Left'
 $lblInAssignee.Width = 44
 $lblInAssignee.TextAlign = 'MiddleRight'
 
+# 担当・サブの入力欄。一覧から選ぶか、名前を入力する。
+# 注意: AutoCompleteSource=ListItems のまま一覧（Items）を作り直すと、文字が入っているときに ComboBox が
+# AccessViolation で落ちる（.NET の不具合）ので、自動補完は使わず、一覧は入力欄に入ったときに変わっていれば作り直す
 function New-InPersonCombo([string]$tipText) {
     $c = New-Object System.Windows.Forms.ComboBox
     $c.DropDownStyle = 'DropDown'
     $c.Dock = 'Left'
     $c.Width = 110
     $c.Font = $fontDays
-    $c.AutoCompleteMode = 'SuggestAppend'
-    $c.AutoCompleteSource = 'ListItems'
     $tip.SetToolTip($c, $tipText)
-    $c.Add_DropDown({ param($s, $e) Update-InPersonItems $s })
+    $c.Add_Enter({ param($s, $e) Update-InPersonItems $s })
     return $c
 }
-function Update-InPersonItems($c) {   # メンバーは増えることがあるので、開くたびに作り直す
+function Update-InPersonItems($c) {   # メンバーは増えることがあるので、変わっていたら作り直す
+    $want = New-Object System.Collections.Generic.List[string]
+    $want.Add('')
+    foreach ($n in @($script:me) + @(Get-Members)) { if ($n -and -not $want.Contains([string]$n)) { $want.Add([string]$n) } }
+    if ($c.Items.Count -eq $want.Count) {
+        $same = $true
+        for ($i = 0; $i -lt $want.Count; $i++) { if ([string]$c.Items[$i] -ne $want[$i]) { $same = $false; break } }
+        if ($same) { return }
+    }
+    if ($c.DroppedDown) { return }   # 開いている一覧は触らない
     $keep = $c.Text
-    $c.Items.Clear()
-    $c.Items.Add('') | Out-Null
-    foreach ($n in @($script:me) + @(Get-Members)) { if ($n -and -not $c.Items.Contains($n)) { $c.Items.Add($n) | Out-Null } }
+    $c.BeginUpdate()
+    try {
+        $c.Items.Clear()
+        foreach ($n in $want) { $c.Items.Add($n) | Out-Null }
+    } finally { $c.EndUpdate() }
     $c.Text = $keep
 }
 function Update-InAssigneeItems { Update-InPersonItems $cmbInAssignee; Update-InPersonItems $cmbInSub }
@@ -4259,6 +4271,7 @@ if (Test-Path -LiteralPath $personalFile) {
 Update-FromStore $false -Force -Initial | Out-Null
 Update-FromStore $true -Force -Initial | Out-Null
 Add-KeyStatsFromRows
+Update-InAssigneeItems   # 入力欄の担当・サブの一覧（メンバーを読み込んだあと）
 
 Sort-Rows
 Apply-Filter
