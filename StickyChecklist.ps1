@@ -190,6 +190,23 @@ $redColor   = [System.Drawing.Color]::FromArgb(220, 40, 40)
 $shareColor = [System.Drawing.Color]::FromArgb(40, 120, 210)        # 全員に共有
 $sharePartColor = [System.Drawing.Color]::FromArgb(40, 150, 80)     # 一部の人に共有（共有先を選んだもの）
 $memoBack   = [System.Drawing.Color]::FromArgb(255, 253, 225)
+$textColor  = [System.Drawing.Color]::Black                         # 文字の色
+$subColor   = [System.Drawing.Color]::FromArgb(110, 90, 30)         # 件数などの控えめな文字の色
+$script:isDark = $false
+
+# 背景色（左下の ⚙ で選ぶ）。地・上のバー・押している印・メモ欄・文字・控えめな文字の色
+function New-Rgb([int]$r, [int]$g, [int]$b) { [System.Drawing.Color]::FromArgb($r, $g, $b) }
+$themes = [ordered]@{
+    '白'       = @((New-Rgb 255 255 255), (New-Rgb 232 232 232), (New-Rgb 200 200 200), (New-Rgb 248 248 248), [System.Drawing.Color]::Black, (New-Rgb 95 95 95))
+    '黒'       = @((New-Rgb 42 42 44), (New-Rgb 24 24 26), (New-Rgb 80 80 84), (New-Rgb 58 58 62), (New-Rgb 236 236 232), (New-Rgb 175 175 170))
+    '黄色'     = @((New-Rgb 255 247 170), (New-Rgb 250 225 100), (New-Rgb 235 195 60), (New-Rgb 255 253 225), [System.Drawing.Color]::Black, (New-Rgb 110 90 30))
+    '青'       = @((New-Rgb 220 236 255), (New-Rgb 165 202 245), (New-Rgb 120 170 230), (New-Rgb 238 246 255), [System.Drawing.Color]::Black, (New-Rgb 50 80 120))
+    'ピンク'   = @((New-Rgb 255 228 238), (New-Rgb 250 185 210), (New-Rgb 236 145 180), (New-Rgb 255 242 247), [System.Drawing.Color]::Black, (New-Rgb 125 60 85))
+    '緑'       = @((New-Rgb 224 245 218), (New-Rgb 170 222 158), (New-Rgb 125 192 112), (New-Rgb 242 252 238), [System.Drawing.Color]::Black, (New-Rgb 55 100 50))
+    '青紫'     = @((New-Rgb 233 228 255), (New-Rgb 192 182 246), (New-Rgb 152 137 226), (New-Rgb 245 242 255), [System.Drawing.Color]::Black, (New-Rgb 80 65 135))
+    'オレンジ' = @((New-Rgb 255 232 208), (New-Rgb 250 192 132), (New-Rgb 236 152 82), (New-Rgb 255 244 232), [System.Drawing.Color]::Black, (New-Rgb 125 75 30))
+}
+$script:themeName = '黄色'
 $font      = New-Object System.Drawing.Font('Yu Gothic UI', 10)
 $fontDone  = New-Object System.Drawing.Font('Yu Gothic UI', 10, [System.Drawing.FontStyle]::Strikeout)
 $fontBar   = New-Object System.Drawing.Font('Yu Gothic UI', 9, [System.Drawing.FontStyle]::Bold)
@@ -267,6 +284,7 @@ $script:modalDepth = 0
 function Show-Modal($dlg, $owner) {
     $script:modalDepth++
     $tip.Active = $false
+    try { Set-LightControlsText $dlg } catch { }   # 白い欄の文字は黒（背景色が黒のとき用）
     try { return $dlg.ShowDialog($owner) }
     finally {
         $script:modalDepth--
@@ -519,7 +537,7 @@ $title.Add_Paint({
         $rest = $text.Substring($appTitle.Length)
     }
     if ($rest) {
-        $b = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::Black)
+        $b = New-Object System.Drawing.SolidBrush($textColor)
         $g.DrawString($rest, $s.Font, $b, $x, $y, $fmt)
         $b.Dispose()
     }
@@ -530,7 +548,7 @@ Update-TitleWidth
 $lblTotals = New-Object System.Windows.Forms.Label
 $lblTotals.Dock = 'Fill'
 $lblTotals.Font = New-Object System.Drawing.Font('Yu Gothic UI', 8)
-$lblTotals.ForeColor = [System.Drawing.Color]::FromArgb(110, 90, 30)
+$lblTotals.ForeColor = $subColor
 $lblTotals.TextAlign = 'MiddleLeft'
 $lblTotals.AutoEllipsis = $true
 # 件数は必ず1行で描く（大きくしたときに2行に折り返さないように。入りきらない分は「…」）
@@ -1007,7 +1025,7 @@ function Update-AddButtons {
     $btnAddShared.BackColor = if (-not $sharingOn) { [System.Drawing.Color]::Gainsboro } elseif ($scopeInput.Tag.Count -gt 0) { $sharePartColor } else { $shareColor }
     $btnAddShared.ForeColor = [System.Drawing.Color]::White
     $btnAddPersonal.BackColor = $barColor
-    $btnAddPersonal.ForeColor = [System.Drawing.Color]::Black
+    $btnAddPersonal.ForeColor = $textColor
     $enter = '（Enter でもこちらで追加）'
     $tip.SetToolTip($btnAddShared, $(if ($sharingOn) { "共有して追加（共有先: $(Get-ScopeText $scopeInput.Tag)）$(if ($script:addShared) { $enter })" } else { '設定ファイル（StickyChecklist.ini）の SharedFile を指定すると共有できます' }))
     $tip.SetToolTip($btnAddPersonal, "自分用に追加（他の人には見えません）$(if (-not $script:addShared) { $enter })")
@@ -1141,8 +1159,89 @@ $tglImportant.Cursor = 'Hand'
 $tip.SetToolTip($tglImportant, '重要（ONにすると一番上に追加）')
 $tglImportant.Add_Click({ $tglImportant.Tag = -not [bool]$tglImportant.Tag; $tglImportant.Invalidate() })
 
+# 左下の ⚙（設定）: 背景色を選ぶ
+$btnSettings = New-Object System.Windows.Forms.Button
+$btnSettings.Text = '⚙'
+$btnSettings.Dock = 'Left'
+$btnSettings.Width = 30
+$btnSettings.FlatStyle = 'Flat'
+$btnSettings.FlatAppearance.BorderSize = 0
+$btnSettings.Font = New-Object System.Drawing.Font('Segoe UI Symbol', 12)
+$btnSettings.Cursor = 'Hand'
+$btnSettings.TabStop = $false
+$tip.SetToolTip($btnSettings, '設定（背景色）')
+
+# 2 つの色の間の色（$k=0 で $a、1 で $b）
+function Get-MixColor($a, $b, [double]$k) {
+    [System.Drawing.Color]::FromArgb([int]($a.R + ($b.R - $a.R) * $k), [int]($a.G + ($b.G - $a.G) * $k), [int]($a.B + ($b.B - $a.B) * $k))
+}
+
+# 白い入力欄・ボタン・一覧などは、背景色が暗くても文字は黒（文字の色は親から引き継ぐので、黒い背景だと白い欄に白い文字になる）
+function Set-LightControlsText($root) {
+    foreach ($c in $root.Controls) {
+        # 枠なしのボタン（上のバーの ↶ ↷ ⟳ など・⚙・共有/個人）は背景色に合わせて別に色を付けているので除く
+        $button = $c -is [System.Windows.Forms.Button] -and -not ($c.FlatStyle -eq 'Flat' -and $c.FlatAppearance.BorderSize -eq 0)
+        $editable = $c -is [System.Windows.Forms.TextBoxBase] -or $c -is [System.Windows.Forms.ComboBox] -or $button -or $c -is [System.Windows.Forms.DateTimePicker] -or $c -is [System.Windows.Forms.ListBox] -or $c -is [System.Windows.Forms.ListView]
+        if ($editable -and $c.BackColor.GetBrightness() -gt 0.75) { $c.ForeColor = [System.Drawing.Color]::Black }
+        if ($c.HasChildren) { Set-LightControlsText $c }
+    }
+}
+
+# 背景色を変えて、今出ているものに当てる
+function Set-Theme([string]$name) {
+    if (-not $themes.Contains($name)) { $name = '黄色' }
+    $c = $themes[$name]
+    $script:themeName = $name
+    $script:noteColor = $c[0]; $script:barColor = $c[1]; $script:pinColor = $c[2]; $script:memoBack = $c[3]
+    $script:textColor = $c[4]; $script:subColor = $c[5]
+    $script:isDark = ($name -eq '黒')
+    $form.BackColor = $noteColor
+    $form.ForeColor = $textColor                       # ラベルやボタンの文字は、これを引き継ぐ
+    $bar.BackColor = $barColor
+    $filterPanel.BackColor = Get-MixColor $noteColor $barColor 0.5
+    $typingBar.BackColor = $barColor; $typingBar.ForeColor = $textColor
+    $btnReload.BackColor = $barColor
+    foreach ($r in $flow.Controls) {
+        $r.Tag.memo.BackColor = $memoBack; $r.Tag.memo.ForeColor = $textColor
+        $r.Tag.memoInfo.ForeColor = $subColor
+        Update-Row $r
+    }
+    Update-AddButtons
+    Update-UndoButtons
+    Update-PinButton
+    Update-ReloadButton
+    Apply-Filter                                       # 絞り込みボタンの色と件数表示
+    Set-LightControlsText $form                        # 白い欄の文字は黒のまま
+    $title.Invalidate()
+    $form.Refresh()
+}
+
+function Show-SettingsMenu {
+    $m = New-Object System.Windows.Forms.ContextMenuStrip
+    $m.Font = $fontDays
+    $head = $m.Items.Add('背景色')
+    $head.Enabled = $false
+    foreach ($name in $themes.Keys) {
+        $c = $themes[$name]
+        $sw = New-Object System.Drawing.Bitmap 16, 16   # 色見本（地の色と、ふちはバーの色）
+        $g = [System.Drawing.Graphics]::FromImage($sw)
+        $b1 = New-Object System.Drawing.SolidBrush($c[0]); $g.FillRectangle($b1, 1, 1, 14, 14); $b1.Dispose()
+        $pn = New-Object System.Drawing.Pen($c[1], 2); $g.DrawRectangle($pn, 1, 1, 13, 13); $pn.Dispose()
+        $g.Dispose()
+        $mi = New-Object System.Windows.Forms.ToolStripMenuItem($(if ($name -eq '黄色') { '黄色（標準）' } else { $name }), $sw)
+        $mi.Tag = $name
+        $mi.Checked = ($name -eq $script:themeName)
+        $mi.Add_Click({ param($s, $e) Set-Theme ([string]$s.Tag); Save-Data })
+        $m.Items.Add($mi) | Out-Null
+    }
+    $m.Add_Closed({ param($s, $e) $s.BeginInvoke([Action]{ $s.Dispose() }.GetNewClosure()) | Out-Null })
+    $m.Show($btnSettings, (New-Object System.Drawing.Point(0, 0)), [System.Windows.Forms.ToolStripDropDownDirection]::AboveRight)   # 一番下なので上に開く
+}
+$btnSettings.Add_Click({ Show-SettingsMenu })
+
 $line3.Controls.Add($scopeHost)
 $line3.Controls.Add($lblShare)
+$line3.Controls.Add($btnSettings)   # 左下
 $line3.Controls.Add($tglImportant)
 
 if (-not $sharingOn) {
@@ -1672,7 +1771,7 @@ function Update-Row($row) {
         $t.label.ForeColor = [System.Drawing.Color]::Gray
     } else {
         $t.label.Font = $script:zItem
-        $t.label.ForeColor = [System.Drawing.Color]::Black
+        $t.label.ForeColor = if ($t.selected -or $t.current) { [System.Drawing.Color]::Black } else { $textColor }
     }
 
     $t.badge.Visible = $t.important
@@ -1688,7 +1787,7 @@ function Update-Row($row) {
         $days = ($t.due.Date - (Get-Date).Date).Days
         $md = $t.due.ToString('M/d')
         $line1 = if ($days -gt 0) { "$md(残${days}日)" } elseif ($days -eq 0) { "$md(今日)" } else { "$md($(-$days)日超過)" }
-        $color = if ($cb.Checked) { [System.Drawing.Color]::Gray } elseif ($days -le 3) { $redColor } else { [System.Drawing.Color]::DimGray }
+        $color = if ($cb.Checked) { [System.Drawing.Color]::Gray } elseif ($days -le 3) { $redColor } elseif ($script:isDark) { $subColor } else { [System.Drawing.Color]::DimGray }
         $t.dueAt = $t.due.Date
         if ($t.time) { try { $t.dueAt = $t.due.Date + [TimeSpan]::Parse($t.time) } catch { } }
         $t.dueBox.Tag = [pscustomobject]@{ upd = $upd; line1 = $line1; line2 = $t.time; color = $color; today = ($days -eq 0 -and -not $cb.Checked) }
@@ -2058,7 +2157,7 @@ function Update-Totals {
         $tipText += "`n⚠ $script:sharedError"
         $lblTotals.ForeColor = $redColor
     } else {
-        $lblTotals.ForeColor = [System.Drawing.Color]::FromArgb(110, 90, 30)
+        $lblTotals.ForeColor = $subColor
     }
     $lblTotals.Tag = $text   # 表示は Paint で1行に描く
     $lblTotals.Invalidate()
@@ -2447,7 +2546,7 @@ function New-Row {
     $memo.Dock = 'Fill'
     $memo.Font = $script:zSmall
     $memo.BorderStyle = 'FixedSingle'
-    $memo.BackColor = $memoBack
+    $memo.BackColor = $memoBack; $memo.ForeColor = $textColor
     $memo.Add_TextChanged({
         param($s, $e)
         $r = $s.Parent.Parent
@@ -2466,7 +2565,7 @@ function New-Row {
     $memoInfo.Dock = 'Top'
     $memoInfo.Height = $script:zTiny.Height + 6
     $memoInfo.Font = $script:zTiny
-    $memoInfo.ForeColor = [System.Drawing.Color]::FromArgb(110, 90, 30)
+    $memoInfo.ForeColor = $subColor
     $memoInfo.AutoEllipsis = $true
     $memoInfo.UseMnemonic = $false
     $memoHost.Controls.Add($memoInfo)
@@ -2772,6 +2871,7 @@ function Save-Data {
             assignNames = @($script:assignNames); assignMain = $script:assignMain; assignSub = $script:assignSub
         }
         keyStats = @($script:keyStats.GetEnumerator() | ForEach-Object { [pscustomobject]@{ key = $_.Key; count = $_.Value.count; last = $_.Value.last } })
+        theme = $script:themeName   # 背景色（人ごと）
     }
     $json = ConvertTo-Json $obj -Depth 5
     try { [System.IO.File]::WriteAllText($dataFile, $json, (New-Object System.Text.UTF8Encoding($false))) } catch { }
@@ -2792,7 +2892,7 @@ function Show-ProgressDialog($row, $owner = $form) {
     $dlg.MaximizeBox = $false
     $dlg.ShowInTaskbar = $false
     $dlg.TopMost = $true
-    $dlg.BackColor = $noteColor
+    $dlg.BackColor = $noteColor; $dlg.ForeColor = $textColor
     $dlg.Font = $fontDays
     $dlg.ClientSize = New-Object System.Drawing.Size(460, 440)
     $dlg.MinimumSize = New-Object System.Drawing.Size(380, 360)
@@ -2818,7 +2918,7 @@ function Show-ProgressDialog($row, $owner = $form) {
     $tbComment.AcceptsReturn = $true
     Add-NewlineKeys $tbComment
     $tbComment.ScrollBars = 'Vertical'
-    $tbComment.BackColor = $memoBack
+    $tbComment.BackColor = $memoBack; $tbComment.ForeColor = $textColor
     $tbComment.Location = New-Object System.Drawing.Point(12, 92)
     $tbComment.Size = New-Object System.Drawing.Size(436, 58)
     $tbComment.Anchor = 'Top, Left, Right'
@@ -2927,7 +3027,7 @@ function Show-EditDialog($row) {
     $dlg.MaximizeBox = $false
     $dlg.ShowInTaskbar = $false
     $dlg.TopMost = $true
-    $dlg.BackColor = $noteColor
+    $dlg.BackColor = $noteColor; $dlg.ForeColor = $textColor
     $dlg.Font = $fontDays
     $dlg.ClientSize = New-Object System.Drawing.Size(320, 558)
 
@@ -3064,7 +3164,7 @@ function Show-EditDialog($row) {
     $tbMemo.WordWrap = $true
     $tbMemo.ScrollBars = 'Vertical'
     $tbMemo.Font = $fontDays
-    $tbMemo.BackColor = $memoBack
+    $tbMemo.BackColor = $memoBack; $tbMemo.ForeColor = $textColor
     $tbMemo.Text = $t.memo.Text
     $tbMemo.Location = New-Object System.Drawing.Point(12, 320)
     $tbMemo.Size = New-Object System.Drawing.Size(296, 84)
@@ -3328,6 +3428,7 @@ function Apply-UiScale {
     $cmbInSub.Font = $script:zUi; $cmbInSub.Width = Z 110
     $line3.Height = [Math]::Max($script:badgeW + 2, $script:zUi.Height + 14)
     $lblShare.Font = $script:zUiBold; $lblShare.Width = Z 52
+    $btnSettings.Font = New-Object System.Drawing.Font('Segoe UI Symbol', [single](12 * $script:zoom)); $btnSettings.Width = Z 30
     $scopeInput.Font = $script:zUi
     $tglImportant.Width = $script:badgeW + 2; $tglImportant.Invalidate()
     $bottom.Height = $bottom.Padding.Vertical + $line1.Height + $line2.Height + $line3.Height + 2
@@ -3613,8 +3714,8 @@ function Get-UndoTip([bool]$undo) {
 
 function Update-UndoButtons {
     # 戻せるものがなくても説明は出したいので、ボタンは押せるまま色だけ薄くする（押しても何も起きない）
-    $btnUndo.ForeColor = if ((Get-OwnUndoIndex) -ge 0) { [System.Drawing.Color]::Black } else { [System.Drawing.Color]::Silver }
-    $btnRedo.ForeColor = if ($script:redoStack.Count) { [System.Drawing.Color]::Black } else { [System.Drawing.Color]::Silver }
+    $btnUndo.ForeColor = if ((Get-OwnUndoIndex) -ge 0) { $textColor } else { [System.Drawing.Color]::Silver }
+    $btnRedo.ForeColor = if ($script:redoStack.Count) { $textColor } else { [System.Drawing.Color]::Silver }
     $tip.SetToolTip($btnUndo, (Get-UndoTip $true))
     $tip.SetToolTip($btnRedo, (Get-UndoTip $false))
 }
@@ -3717,7 +3818,7 @@ function Show-PickDialog([string]$title, [bool]$timeOnly) {
     $dlg.StartPosition = 'CenterParent'
     $dlg.MinimizeBox = $false; $dlg.MaximizeBox = $false; $dlg.ShowInTaskbar = $false
     $dlg.TopMost = $true
-    $dlg.BackColor = $noteColor
+    $dlg.BackColor = $noteColor; $dlg.ForeColor = $textColor
     $dlg.Font = $fontDays
     $dlg.ClientSize = New-Object System.Drawing.Size(220, 84)
     $dp = New-Object System.Windows.Forms.DateTimePicker
@@ -4403,7 +4504,7 @@ function Update-ReloadButton {
         $tip.SetToolTip($btnReload, "新しい版があります。押すと保存してから再起動して更新します`n（他の人・他の端末の変更も読み込みます）")
     } else {
         $btnReload.BackColor = $barColor
-        $btnReload.ForeColor = [System.Drawing.Color]::Black
+        $btnReload.ForeColor = $textColor
         $tip.SetToolTip($btnReload, '今すぐ更新（他の人・他の端末の変更を読み込む）')
     }
 }
@@ -4472,8 +4573,10 @@ if (Test-Path $dataFile) {
         }
         foreach ($k in @($d.keyStats)) { if ($k.key) { $script:keyStats[[string]$k.key] = [pscustomobject]@{ count = [int]$k.count; last = [string]$k.last } } }
         if ($d.zoom) { $script:zoom = [Math]::Max(0.7, [Math]::Min(2.0, [double]$d.zoom)); Set-ListFonts }   # 前回の文字の大きさ
+        if ($d.theme) { $script:themeName = [string]$d.theme }   # 前回の背景色
     } catch { }
 }
+Set-Theme $script:themeName
 Update-StatusFilterButton
 Update-AssignFilterButton
 
