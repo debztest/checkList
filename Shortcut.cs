@@ -18,13 +18,23 @@ static class Shortcut
         get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), AppName + ".lnk"); }
     }
 
+    public const string IconFileName = "HarryMarr.ico";   // exe と同じフォルダに置くアイコン（StickyChecklist.exe が書き出す）
+
+    // ショートカットのアイコン: exe の隣のアイコンファイルがあればそれ、無ければ exe の中のアイコン。
+    // exe の中のアイコンだけだと、アイコンを変えても Windows が覚えている古い絵のままになる（ファイルの場所が同じため）
+    public static string IconFor(string target)
+    {
+        string ico = Path.Combine(Path.GetDirectoryName(target), IconFileName);
+        return File.Exists(ico) ? ico + ",0" : target + ",0";
+    }
+
     public static void Create(string lnkPath, string target)
     {
         object lnk = Open(lnkPath);
         Type lt = lnk.GetType();
         lt.InvokeMember("TargetPath", BindingFlags.SetProperty, null, lnk, new object[] { target });
         lt.InvokeMember("WorkingDirectory", BindingFlags.SetProperty, null, lnk, new object[] { Path.GetDirectoryName(target) });
-        lt.InvokeMember("IconLocation", BindingFlags.SetProperty, null, lnk, new object[] { target + ",0" });
+        lt.InvokeMember("IconLocation", BindingFlags.SetProperty, null, lnk, new object[] { IconFor(target) });
         lt.InvokeMember("Description", BindingFlags.SetProperty, null, lnk, new object[] { AppName });
         lt.InvokeMember("Save", BindingFlags.InvokeMethod, null, lnk, null);
     }
@@ -37,13 +47,21 @@ static class Shortcut
         return (string)lnk.GetType().InvokeMember("TargetPath", BindingFlags.GetProperty, null, lnk, null);
     }
 
-    // ショートカットがあって、別の場所の exe を指していたら、今の exe に向け直す
+    // ショートカットがあって、別の場所の exe を指していたり、アイコンが今のものでなかったりしたら、作り直す
     public static bool Repair(string lnkPath, string exePath)
     {
         string current = GetTarget(lnkPath);
-        if (current == null || string.Equals(current, exePath, StringComparison.OrdinalIgnoreCase)) return false;
+        if (current == null) return false;
+        bool sameTarget = string.Equals(current, exePath, StringComparison.OrdinalIgnoreCase);
+        if (sameTarget && string.Equals(GetIconLocation(lnkPath), IconFor(exePath), StringComparison.OrdinalIgnoreCase)) return false;
         Create(lnkPath, exePath);
         return true;
+    }
+
+    static string GetIconLocation(string lnkPath)
+    {
+        object lnk = Open(lnkPath);
+        return (string)lnk.GetType().InvokeMember("IconLocation", BindingFlags.GetProperty, null, lnk, null);
     }
 
     // 前の名前のショートカット（デスクトップ・スタートアップ）を今の名前に付け替える。両方あれば前の名前のほうを消す

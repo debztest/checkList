@@ -19,6 +19,7 @@ if (Test-Path $out) { Move-Item $out $old -Force }
     "/out:$out" `
     "/win32icon:$(Join-Path $here 'StickyChecklist.ico')" `
     "/resource:$(Join-Path $here 'StickyChecklist.ps1'),StickyChecklist.ps1" `
+    "/resource:$(Join-Path $here 'StickyChecklist.ico'),HarryMarr.ico" `
     "/reference:$sma" /reference:System.Windows.Forms.dll /reference:System.Core.dll `
     (Join-Path $here 'Launcher.cs') (Join-Path $here 'Shortcut.cs')
 if ($LASTEXITCODE -ne 0) { throw 'ビルドに失敗しました' }
@@ -33,6 +34,7 @@ if (Test-Path $defaultIni) { $iniRes = @("/resource:$defaultIni,StickyChecklist.
     "/out:$setup" `
     "/win32icon:$(Join-Path $here 'StickyChecklist.ico')" `
     "/resource:$out,StickyChecklist.exe" @iniRes `
+    "/resource:$(Join-Path $here 'StickyChecklist.ico'),HarryMarr.ico" `
     /reference:System.Windows.Forms.dll /reference:System.Drawing.dll `
     (Join-Path $here 'Setup.cs') (Join-Path $here 'Shortcut.cs')
 if ($LASTEXITCODE -ne 0) { throw 'インストーラーのビルドに失敗しました' }

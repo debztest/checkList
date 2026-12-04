@@ -39,6 +39,7 @@ static class Launcher
             // 起動時: 更新元に新しい版があれば入れ替えて起動し直す
             if (TryUpdate(exePath, baseDir)) { restart = true; return 0; }
 
+            try { WriteIconFile(baseDir); } catch { }   // ショートカット用のアイコンファイルを exe の隣に置く
             try { OfferShortcuts(exePath, baseDir); } catch { }
 
             string script;
@@ -173,11 +174,35 @@ static class Launcher
 
     // フォルダを移動していたらショートカットを今の場所に直す。
     // ショートカットが無ければ、初回だけ「デスクトップとスタートアップに登録しますか？」と聞く
+    [System.Runtime.InteropServices.DllImport("shell32.dll")]
+    static extern void SHChangeNotify(int eventId, uint flags, IntPtr item1, IntPtr item2);
+
+    // exe に入れてあるアイコン（HarryMarr.ico）を exe の隣に書き出す。無いか中身が違うときだけ
+    static void WriteIconFile(string baseDir)
+    {
+        using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream(Shortcut.IconFileName))
+        {
+            if (s == null) return;
+            var ms = new MemoryStream();
+            s.CopyTo(ms);
+            byte[] bytes = ms.ToArray();
+            string path = Path.Combine(baseDir, Shortcut.IconFileName);
+            if (File.Exists(path))
+            {
+                byte[] now = File.ReadAllBytes(path);
+                if (now.Length == bytes.Length && Convert.ToBase64String(now) == Convert.ToBase64String(bytes)) return;
+            }
+            File.WriteAllBytes(path, bytes);
+        }
+    }
+
     static void OfferShortcuts(string exePath, string baseDir)
     {
         try { Shortcut.MigrateOldLinks(); } catch { }   // 前の名前（付箋チェックリスト）のショートカットを付け替える
-        try { Shortcut.Repair(Shortcut.DesktopLink, exePath); } catch { }
-        try { Shortcut.Repair(Shortcut.StartupLink, exePath); } catch { }
+        bool changed = false;
+        try { changed |= Shortcut.Repair(Shortcut.DesktopLink, exePath); } catch { }
+        try { changed |= Shortcut.Repair(Shortcut.StartupLink, exePath); } catch { }
+        if (changed) { try { SHChangeNotify(0x08000000, 0x1000, IntPtr.Zero, IntPtr.Zero); } catch { } }   // アイコンを読み直してもらう
 
         string settingsDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "StickyChecklist");
         string marker = Path.Combine(settingsDir, "shortcut-asked");

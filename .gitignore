@@ -16,3 +16,6 @@ checklist.txt.*
 
 # インストール時に置く ini のひな形（チームのメンバー名などを書くので登録しない。build.ps1 がインストーラーに埋め込む）
 StickyChecklist.default.ini
+
+# StickyChecklist.exe が隣に書き出すショートカット用のアイコン（StickyChecklist.ico と同じ）
+HarryMarr.ico
