@@ -465,14 +465,65 @@ $bar.Dock = 'Top'
 $bar.Height = 28
 $bar.BackColor = $barColor
 
-$title = New-Object System.Windows.Forms.Label
-$appTitle = '✔ HarryMarr'   # アプリ名（ハリーマー）
+# 左上のアプリ名: アイコン（ハリセンボン）＋「HarryMarr」（オレンジ→赤のグラデーション）。
+# 倍率や「元に戻しました」などを少しの間だけ出すときも $title.Text を変える（アプリ名で始まる部分だけグラデーション）
+$appTitle = 'HarryMarr'   # アプリ名（ハリーマー）
+$script:titleIcon = $null
+try {
+    # exe に入れてあるアイコン（なければスクリプトの隣の .ico）から、大きめの絵を取り出しておく
+    $icoStream = $null
+    $entry = [System.Reflection.Assembly]::GetEntryAssembly()
+    if ($entry) { $icoStream = $entry.GetManifestResourceStream('HarryMarr.ico') }
+    if (-not $icoStream -and (Test-Path (Join-Path $BaseDir 'StickyChecklist.ico'))) { $icoStream = [System.IO.File]::OpenRead((Join-Path $BaseDir 'StickyChecklist.ico')) }
+    if ($icoStream) {
+        try { $ic = New-Object System.Drawing.Icon($icoStream, 64, 64); $script:titleIcon = $ic.ToBitmap(); $ic.Dispose() } finally { $icoStream.Dispose() }
+    }
+} catch { }
+$titleColorA = [System.Drawing.Color]::FromArgb(245, 145, 30)   # オレンジ
+$titleColorB = [System.Drawing.Color]::FromArgb(215, 35, 35)    # 赤
+$title = New-Object System.Windows.Forms.Panel
 $title.Text = $appTitle
 $title.Font = $fontBar
 $title.Dock = 'Left'
-$title.AutoSize = $true
-$title.TextAlign = 'MiddleLeft'
-$title.Padding = New-Object System.Windows.Forms.Padding(6, 0, 0, 0)
+function Get-TitleLayout($s, $g) {
+    $iconSize = if ($script:titleIcon) { [int]($s.Font.Height * 1.3) } else { 0 }
+    $textW = [System.Windows.Forms.TextRenderer]::MeasureText([string]$s.Text, $s.Font).Width
+    return @{ x = 6; icon = $iconSize; textX = 6 + $iconSize + $(if ($iconSize) { 4 } else { 0 }); width = 6 + $iconSize + 4 + $textW + 6 }
+}
+function Update-TitleWidth { $l = Get-TitleLayout $title $null; $title.Width = $l.width; $title.Invalidate() }
+$title.Add_TextChanged({ Update-TitleWidth })
+$title.Add_FontChanged({ Update-TitleWidth })
+$title.Add_Paint({
+    param($s, $e)
+    $g = $e.Graphics
+    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
+    $l = Get-TitleLayout $s $g
+    if ($script:titleIcon) { $g.DrawImage($script:titleIcon, $l.x, [int](($s.Height - $l.icon) / 2), $l.icon, $l.icon) }
+    $text = [string]$s.Text
+    $fmt = [System.Drawing.StringFormat]::GenericTypographic
+    $h = $g.MeasureString('Hg', $s.Font).Height
+    $y = [single](($s.Height - $h) / 2)
+    $x = [single]$l.textX
+    $rest = $text
+    if ($text.StartsWith($appTitle)) {
+        # アプリ名だけオレンジ→赤のグラデーション
+        $w = $g.MeasureString($appTitle, $s.Font, [System.Drawing.PointF]::new(0, 0), $fmt).Width
+        $rect = New-Object System.Drawing.RectangleF($x, $y, [Math]::Max(1, $w), $h)
+        $br = New-Object System.Drawing.Drawing2D.LinearGradientBrush($rect, $titleColorA, $titleColorB, [System.Drawing.Drawing2D.LinearGradientMode]::Horizontal)
+        $g.DrawString($appTitle, $s.Font, $br, $x, $y, $fmt)
+        $br.Dispose()
+        $x += $w
+        $rest = $text.Substring($appTitle.Length)
+    }
+    if ($rest) {
+        $b = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::Black)
+        $g.DrawString($rest, $s.Font, $b, $x, $y, $fmt)
+        $b.Dispose()
+    }
+})
+Update-TitleWidth
 
 # 件数表示「全○件（未○件：済○件）」
 $lblTotals = New-Object System.Windows.Forms.Label
