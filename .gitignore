@@ -18,4 +18,4 @@ checklist.txt.*
 StickyChecklist.default.ini
 
 # StickyChecklist.exe が隣に書き出すショートカット用のアイコン（StickyChecklist.ico と同じ）
-HarryMarr.ico
+HarryMarr*.ico

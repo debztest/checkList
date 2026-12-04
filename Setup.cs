@@ -198,10 +198,7 @@ static class Setup
                     src.CopyTo(dst);
                 }
                 // ショートカット用のアイコンも隣に置く（exe の中のアイコンだけだと、Windows が古い絵を覚えていることがある）
-                using (var src = Assembly.GetExecutingAssembly().GetManifestResourceStream(Shortcut.IconFileName))
-                {
-                    if (src != null) using (var dst = File.Create(Path.Combine(dir, Shortcut.IconFileName))) src.CopyTo(dst);
-                }
+                Shortcut.WriteIconFile(dir);
 
                 // 設定ファイル：すでにあればそのまま、無ければひな形（共有先などを設定済み）から作る。名前を入れたときはその名前にする
                 string iniDst = Path.Combine(dir, IniName);

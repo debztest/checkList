@@ -177,23 +177,10 @@ static class Launcher
     [System.Runtime.InteropServices.DllImport("shell32.dll")]
     static extern void SHChangeNotify(int eventId, uint flags, IntPtr item1, IntPtr item2);
 
-    // exe に入れてあるアイコン（HarryMarr.ico）を exe の隣に書き出す。無いか中身が違うときだけ
+    // exe に入れてあるアイコンを exe の隣に書き出す（ファイル名はアイコンの中身ごとに変わる）
     static void WriteIconFile(string baseDir)
     {
-        using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream(Shortcut.IconFileName))
-        {
-            if (s == null) return;
-            var ms = new MemoryStream();
-            s.CopyTo(ms);
-            byte[] bytes = ms.ToArray();
-            string path = Path.Combine(baseDir, Shortcut.IconFileName);
-            if (File.Exists(path))
-            {
-                byte[] now = File.ReadAllBytes(path);
-                if (now.Length == bytes.Length && Convert.ToBase64String(now) == Convert.ToBase64String(bytes)) return;
-            }
-            File.WriteAllBytes(path, bytes);
-        }
+        Shortcut.WriteIconFile(baseDir);
     }
 
     static void OfferShortcuts(string exePath, string baseDir)
