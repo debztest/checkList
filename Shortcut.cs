@@ -5,7 +5,8 @@ using System.Reflection;
 
 static class Shortcut
 {
-    public const string AppName = "付箋チェックリスト";
+    public const string AppName = "HarryMarr";   // ハリーマー（付箋チェックリスト）
+    static readonly string[] OldNames = { "付箋チェックリスト" };   // 前の名前（ショートカットを新しい名前に付け替える）
 
     public static string DesktopLink
     {
@@ -43,6 +44,31 @@ static class Shortcut
         if (current == null || string.Equals(current, exePath, StringComparison.OrdinalIgnoreCase)) return false;
         Create(lnkPath, exePath);
         return true;
+    }
+
+    // 前の名前のショートカット（デスクトップ・スタートアップ）を今の名前に付け替える。両方あれば前の名前のほうを消す
+    public static void MigrateOldLinks()
+    {
+        foreach (var folder in new[] { Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolder.Startup })
+        {
+            string dir = Environment.GetFolderPath(folder);
+            string now = Path.Combine(dir, AppName + ".lnk");
+            foreach (string old in OldNames)
+            {
+                string oldLnk = Path.Combine(dir, old + ".lnk");
+                try
+                {
+                    if (!File.Exists(oldLnk)) continue;
+                    if (!File.Exists(now))
+                    {
+                        string target = GetTarget(oldLnk);
+                        if (!string.IsNullOrEmpty(target)) Create(now, target);   // 説明も新しい名前で作り直す
+                    }
+                    if (File.Exists(now)) File.Delete(oldLnk);
+                }
+                catch { }
+            }
+        }
     }
 
     static object Open(string lnkPath)

@@ -1,4 +1,4 @@
-// 付箋チェックリスト セットアップ
+// HarryMarr（ハリーマー・付箋チェックリスト） セットアップ
 // StickyChecklist.exe を埋め込んでおき、選んだフォルダに置いてショートカット（デスクトップ・スタートアップ）を作る。
 // ビルドは build.ps1 で行う（StickyChecklist.exe を作ったあとにこれを作る）。
 using System;
@@ -23,6 +23,7 @@ static class Setup
     static void Main()
     {
         Application.EnableVisualStyles();
+        try { Shortcut.MigrateOldLinks(); } catch { }   // 前の名前のショートカットを付け替えてから、インストール済みの場所を探す
         Application.Run(new SetupForm());
     }
 

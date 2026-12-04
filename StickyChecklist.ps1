@@ -1,4 +1,4 @@
-﻿# 付箋チェックリスト
+﻿# HarryMarr（ハリーマー）
 # 画面上に常に表示される付箋風のチェックリスト。複数人での共有にも対応。
 #
 # 設定は exe（またはこのスクリプト）と同じフォルダの StickyChecklist.ini に書く（無ければ初回起動時に作られる）。
@@ -100,7 +100,7 @@ if (-not (Test-Path $dataDir)) { New-Item -ItemType Directory -Path $dataDir | O
 $configFile = Join-Path $BaseDir 'StickyChecklist.ini'
 if (-not (Test-Path $configFile)) {
     $defaultConfig = @"
-; 付箋チェックリスト 設定ファイル
+; HarryMarr（ハリーマー） 設定ファイル
 ; 変更したら付箋を閉じて、起動し直してください。
 ; パスは絶対パス、またはこのファイルがあるフォルダからの相対パス。%USERPROFILE% なども使えます。
 
@@ -113,7 +113,7 @@ PersonalFile=checklist.txt
 
 [共有]
 ; 共有チェックリストの保存先。全員が読み書きできる共有フォルダ（ファイルサーバーなど）のファイルを指定します。
-; 例: SharedFile=\\fileserver\share\付箋チェックリスト\shared.txt
+; 例: SharedFile=\\fileserver\share\HarryMarr\shared.txt
 ; 空欄なら共有機能はオフです。
 SharedFile=
 
@@ -127,7 +127,7 @@ RefreshSeconds=10
 [更新]
 ; 新しい版の配布元。ここに置かれた StickyChecklist.exe が新しくなると、各自の付箋が自動で入れ替わって起動し直します。
 ; 空欄なら SharedFile と同じフォルダの StickyChecklist.exe を見ます。
-; 例: UpdateFrom=\\fileserver\share\付箋チェックリスト\StickyChecklist.exe
+; 例: UpdateFrom=\\fileserver\share\HarryMarr\StickyChecklist.exe
 UpdateFrom=
 "@
     [System.IO.File]::WriteAllText($configFile, $defaultConfig, $utf8Bom)
@@ -466,7 +466,8 @@ $bar.Height = 28
 $bar.BackColor = $barColor
 
 $title = New-Object System.Windows.Forms.Label
-$title.Text = '✔ チェックリスト'
+$appTitle = '✔ HarryMarr'   # アプリ名（ハリーマー）
+$title.Text = $appTitle
 $title.Font = $fontBar
 $title.Dock = 'Left'
 $title.AutoSize = $true
@@ -3184,11 +3185,11 @@ function Edit-Row($row) {
 # ---------- 文字の拡大・縮小（Ctrl＋ホイール、Ctrl＋0 で元に戻す） ----------
 $zoomLabelTimer = New-Object System.Windows.Forms.Timer
 $zoomLabelTimer.Interval = 1500
-$zoomLabelTimer.Add_Tick({ $zoomLabelTimer.Stop(); $title.Text = '✔ チェックリスト' })
+$zoomLabelTimer.Add_Tick({ $zoomLabelTimer.Stop(); $title.Text = $appTitle })
 
 function Set-Zoom([double]$z) {
     $z = [Math]::Round([Math]::Max(0.7, [Math]::Min(2.0, $z)), 1)   # 70%〜200%
-    $title.Text = "✔ チェックリスト $([int]($z * 100))%"             # 少しの間だけ倍率を出す
+    $title.Text = "$appTitle $([int]($z * 100))%"             # 少しの間だけ倍率を出す
     $zoomLabelTimer.Stop(); $zoomLabelTimer.Start()
     if ($z -eq $script:zoom) { return }
     $script:zoom = $z

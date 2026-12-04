@@ -1,4 +1,4 @@
-// 付箋チェックリスト 起動用 exe
+// HarryMarr（ハリーマー・付箋チェックリスト） 起動用 exe
 // StickyChecklist.ps1 を埋め込んでおき、PowerShell をこのプロセス内で動かす（コンソール窓なし・実行ポリシーの影響なし）。
 // 起動時と、付箋から「更新して再起動」と言われたときに、更新元（共有フォルダ）の exe が新しければ入れ替えて起動し直す。
 // ビルドは build.ps1 で行う。
@@ -175,6 +175,7 @@ static class Launcher
     // ショートカットが無ければ、初回だけ「デスクトップとスタートアップに登録しますか？」と聞く
     static void OfferShortcuts(string exePath, string baseDir)
     {
+        try { Shortcut.MigrateOldLinks(); } catch { }   // 前の名前（付箋チェックリスト）のショートカットを付け替える
         try { Shortcut.Repair(Shortcut.DesktopLink, exePath); } catch { }
         try { Shortcut.Repair(Shortcut.StartupLink, exePath); } catch { }
 
