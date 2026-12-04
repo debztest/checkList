@@ -468,17 +468,18 @@ $bar.BackColor = $barColor
 # 左上のアプリ名: アイコン（ハリセンボン）＋「HarryMarr」（オレンジ→赤のグラデーション）。
 # 倍率や「元に戻しました」などを少しの間だけ出すときも $title.Text を変える（アプリ名で始まる部分だけグラデーション）
 $appTitle = 'HarryMarr'   # アプリ名（ハリーマー）
-$script:titleIcon = $null
-try {
-    # exe に入れてあるアイコン（なければスクリプトの隣の .ico）から、大きめの絵を取り出しておく
-    $icoStream = $null
-    $entry = [System.Reflection.Assembly]::GetEntryAssembly()
-    if ($entry) { $icoStream = $entry.GetManifestResourceStream('HarryMarr.ico') }
-    if (-not $icoStream -and (Test-Path (Join-Path $BaseDir 'StickyChecklist.ico'))) { $icoStream = [System.IO.File]::OpenRead((Join-Path $BaseDir 'StickyChecklist.ico')) }
-    if ($icoStream) {
-        try { $ic = New-Object System.Drawing.Icon($icoStream, 64, 64); $script:titleIcon = $ic.ToBitmap(); $ic.Dispose() } finally { $icoStream.Dispose() }
-    }
-} catch { }
+# アプリのアイコン（ハリセンボン）の絵を、指定の大きさで取り出す。exe に入れてあるもの、なければスクリプトの隣の .ico
+function Get-AppIconBitmap([int]$size) {
+    try {
+        $icoStream = $null
+        $entry = [System.Reflection.Assembly]::GetEntryAssembly()
+        if ($entry) { $icoStream = $entry.GetManifestResourceStream('HarryMarr.ico') }
+        if (-not $icoStream -and (Test-Path (Join-Path $BaseDir 'StickyChecklist.ico'))) { $icoStream = [System.IO.File]::OpenRead((Join-Path $BaseDir 'StickyChecklist.ico')) }
+        if (-not $icoStream) { return $null }
+        try { $ic = New-Object System.Drawing.Icon($icoStream, $size, $size); $b = $ic.ToBitmap(); $ic.Dispose(); return $b } finally { $icoStream.Dispose() }
+    } catch { return $null }
+}
+$script:titleIcon = Get-AppIconBitmap 64
 $titleColorA = [System.Drawing.Color]::FromArgb(245, 145, 30)   # オレンジ
 $titleColorB = [System.Drawing.Color]::FromArgb(215, 35, 35)    # 赤
 $title = New-Object System.Windows.Forms.Panel
@@ -4115,8 +4116,157 @@ $miRefresh.Add_Click({ Invoke-Refresh -Force })
 $reloadFlash = New-Object System.Windows.Forms.Timer
 $reloadFlash.Interval = 400
 $reloadFlash.Add_Tick({ $reloadFlash.Stop(); Update-ReloadButton })
+# ---------- スプラッシュ（起動時と ⟳ のとき） ----------
+# 奥からハリセンボンが泳いできて（小さく薄い → 大きくはっきり、ゆらゆら）、アプリ名がオレンジ→赤のグラデーションで出てくる。
+# 2 秒ほどで消える。クリックするとすぐ消える。$onDone は消えたあとに呼ぶ
+$script:splash = $null
+$script:splashIcon = $null
+function Show-Splash([scriptblock]$onDone) {
+    if ($script:splash -and -not $script:splash.IsDisposed) { $script:splash.Close() }
+    if (-not $script:splashIcon) { $script:splashIcon = Get-AppIconBitmap 256 }
+    $sp = New-Object System.Windows.Forms.Form
+    $sp.FormBorderStyle = 'None'
+    $sp.ShowInTaskbar = $false
+    $sp.TopMost = $true
+    $sp.StartPosition = 'Manual'
+    $sp.BackColor = $noteColor
+    $w = Z 340; $h = Z 230
+    $sp.Size = New-Object System.Drawing.Size($w, $h)
+    # 付箋の真ん中（付箋が画面に無いときは画面の真ん中）
+    $b = $form.Bounds
+    $area = [System.Windows.Forms.Screen]::FromRectangle($b).WorkingArea
+    $cx = $b.X + [int]($b.Width / 2); $cy = $b.Y + [int]($b.Height / 2)
+    if (-not $area.Contains($cx, $cy)) { $cx = $area.X + [int]($area.Width / 2); $cy = $area.Y + [int]($area.Height / 2) }
+    $sp.Location = New-Object System.Drawing.Point(($cx - [int]($w / 2)), ($cy - [int]($h / 2)))
+    # 角を丸く
+    $path = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $r = Z 24
+    $path.AddArc(0, 0, $r, $r, 180, 90); $path.AddArc($w - $r - 1, 0, $r, $r, 270, 90)
+    $path.AddArc($w - $r - 1, $h - $r - 1, $r, $r, 0, 90); $path.AddArc(0, $h - $r - 1, $r, $r, 90, 90); $path.CloseFigure()
+    $sp.Region = New-Object System.Drawing.Region($path)
+    $sp.GetType().GetProperty('DoubleBuffered', [System.Reflection.BindingFlags]'NonPublic, Instance').SetValue($sp, $true, $null)   # ちらつかないように
+    $sp.Tag = @{ start = 0; done = $onDone; finished = $false; font = (New-Object System.Drawing.Font('Segoe UI', [single](26 * $script:zoom), [System.Drawing.FontStyle]::Bold)); sub = (New-Object System.Drawing.Font('Yu Gothic UI', [single](9 * $script:zoom))) }
+
+    $sp.Add_Paint({
+        param($s, $e)
+        $g = $e.Graphics
+        $g.SmoothingMode = 'AntiAlias'; $g.InterpolationMode = 'HighQualityBicubic'; $g.TextRenderingHint = 'AntiAliasGridFit'
+        $W = $s.ClientSize.Width; $H = $s.ClientSize.Height
+        if (-not $s.Tag.start) { $s.Tag.start = [Environment]::TickCount }   # 最初に描いたときから数える（起動が重くても最初から見えるように）
+        $t = [Environment]::TickCount - $s.Tag.start
+        # ふち
+        $pen = New-Object System.Drawing.Pen($barColor, [single](Z 3)); $g.DrawRectangle($pen, 1, 1, $W - 3, $H - 3); $pen.Dispose()
+
+        # 1) 魚: 0〜1300ms で奥から手前へ（大きさ 0.06→1、薄い→はっきり）。右上の奥から、ゆらゆら揺れながら真ん中へ
+        $p = [Math]::Min(1.0, $t / 1300.0)
+        $ease = $p * $p * (3 - 2 * $p)   # ゆっくり始まって、ゆっくり止まる
+        $full = [Math]::Min($W, $H) * 0.52
+        $size = $full * (0.06 + 0.94 * $ease)
+        $fx = $W / 2 + ($W * 0.34) * (1 - $ease) + [Math]::Sin($t / 110.0) * (Z 12) * (1 - $ease)
+        $fy = $H * 0.40 - ($H * 0.28) * (1 - $ease) + [Math]::Sin($t / 160.0) * (Z 3)
+        $angle = [Math]::Sin($t / 120.0) * 14 * (1 - $ease) + [Math]::Sin($t / 260.0) * 3
+        $alpha = [single](0.05 + 0.95 * $ease)
+        if ($script:splashIcon) {
+            $state = $g.Save()
+            $g.TranslateTransform([single]$fx, [single]$fy)
+            $g.RotateTransform([single]$angle)
+            $cm = New-Object System.Drawing.Imaging.ColorMatrix
+            $cm.Matrix33 = $alpha
+            $ia = New-Object System.Drawing.Imaging.ImageAttributes
+            $ia.SetColorMatrix($cm)
+            $dest = New-Object System.Drawing.Rectangle([int](-$size / 2), [int](-$size / 2), [int]$size, [int]$size)
+            $g.DrawImage($script:splashIcon, $dest, 0, 0, $script:splashIcon.Width, $script:splashIcon.Height, [System.Drawing.GraphicsUnit]::Pixel, $ia)
+            $ia.Dispose()
+            $g.Restore($state)
+        }
+
+        # 2) アプリ名: 1050ms から左から現れる（オレンジ→赤）。そのあと明るい筋が左から右へ流れる
+        if ($t -gt 1050) {
+            $font = $s.Tag.font
+            $tw = $g.MeasureString($appTitle, $font).Width
+            $th = $font.Height
+            $tx = [single](($W - $tw) / 2); $ty = [single]($H * 0.70 - $th / 2)
+            $reveal = [Math]::Min(1.0, ($t - 1050) / 450.0)
+            $clip = New-Object System.Drawing.RectangleF($tx, $ty, [single]($tw * $reveal + 2), [single]$th)
+            $rect = New-Object System.Drawing.RectangleF($tx, $ty, [single][Math]::Max(1, $tw), [single]$th)
+            $br = New-Object System.Drawing.Drawing2D.LinearGradientBrush($rect, $titleColorA, $titleColorB, [System.Drawing.Drawing2D.LinearGradientMode]::Horizontal)
+            $state = $g.Save()
+            $g.SetClip($clip)
+            $g.DrawString($appTitle, $font, $br, $tx, $ty)
+            # 光の筋（1550〜2150ms）
+            $sweep = ($t - 1550) / 600.0
+            if ($sweep -gt 0 -and $sweep -lt 1) {
+                $sx = $tx - $tw * 0.3 + ($tw * 1.6) * $sweep
+                $band = New-Object System.Drawing.RectangleF([single]($sx - $tw * 0.15), $ty, [single]($tw * 0.3), [single]$th)
+                $shine = New-Object System.Drawing.Drawing2D.LinearGradientBrush($band, [System.Drawing.Color]::FromArgb(0, 255, 255, 255), [System.Drawing.Color]::FromArgb(0, 255, 255, 255), [System.Drawing.Drawing2D.LinearGradientMode]::Horizontal)
+                $blend = New-Object System.Drawing.Drawing2D.ColorBlend(3)
+                $blend.Colors = @([System.Drawing.Color]::FromArgb(0, 255, 240, 200), [System.Drawing.Color]::FromArgb(170, 255, 245, 210), [System.Drawing.Color]::FromArgb(0, 255, 240, 200))
+                $blend.Positions = [single[]]@(0, 0.5, 1)
+                $shine.InterpolationColors = $blend
+                $gp = New-Object System.Drawing.Drawing2D.GraphicsPath
+                $gp.AddString($appTitle, $font.FontFamily, [int]$font.Style, [single]($g.DpiY * $font.SizeInPoints / 72), (New-Object System.Drawing.PointF($tx, $ty)), [System.Drawing.StringFormat]::GenericDefault)
+                $g.SetClip($gp, [System.Drawing.Drawing2D.CombineMode]::Intersect)
+                $g.FillRectangle($shine, $band)
+                $gp.Dispose(); $shine.Dispose()
+            }
+            $g.Restore($state)
+            $br.Dispose()
+            # ふりがな
+            if ($t -gt 1400) {
+                $a = [int](255 * [Math]::Min(1.0, ($t - 1400) / 300.0))
+                $sb = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb($a, 140, 110, 60))
+                $sf = New-Object System.Drawing.StringFormat; $sf.Alignment = 'Center'
+                $g.DrawString('ハリーマー', $s.Tag.sub, $sb, (New-Object System.Drawing.RectangleF(0, [single]($ty + $th - 2), [single]$W, [single]($s.Tag.sub.Height + 4))), $sf)
+                $sb.Dispose(); $sf.Dispose()
+            }
+        }
+    })
+
+    $timer = New-Object System.Windows.Forms.Timer
+    $timer.Interval = 15
+    $timer.Tag = $sp
+    $timer.Add_Tick({
+        param($s, $e)
+        $f = $s.Tag
+        if ($f.IsDisposed) { $s.Stop(); $s.Dispose(); return }
+        if (-not $f.Tag.start) { $f.Invalidate(); return }   # まだ一度も描いていない
+        $t = [Environment]::TickCount - $f.Tag.start
+        if ($t -gt 2300) { $f.Opacity = [Math]::Max(0.0, 1 - ($t - 2300) / 300.0) }   # 最後の 0.3 秒で消える
+        if ($t -gt 2600) { $s.Stop(); $s.Dispose(); $f.Close(); return }
+        $f.Invalidate()
+    })
+    $finish = {
+        param($s, $e)
+        $f = if ($s -is [System.Windows.Forms.Form]) { $s } else { $s.FindForm() }
+        if ($f.Tag.finished) { return }
+        $f.Tag.finished = $true
+        try { $f.Tag.font.Dispose(); $f.Tag.sub.Dispose() } catch { }
+        if ($f.Tag.done) { try { & $f.Tag.done } catch { } }
+    }
+    $sp.Add_FormClosed($finish)
+    $sp.Add_Click({ param($s, $e) $s.Close() })   # クリックですぐ閉じる
+    $script:splash = $sp
+    $sp.Show()
+    $timer.Start()
+}
+
+# 起動時: 付箋は見えないようにしておき、スプラッシュが終わったら少しずつ出す
+function Show-MainAfterSplash {
+    $form.Activate()
+    $txtInput.Focus() | Out-Null
+    $fade = New-Object System.Windows.Forms.Timer
+    $fade.Interval = 15
+    $fade.Add_Tick({
+        param($s, $e)
+        $form.Opacity = [Math]::Min(1.0, $form.Opacity + 0.12)
+        if ($form.Opacity -ge 1.0) { $s.Stop(); $s.Dispose() }
+    })
+    $fade.Start()
+}
+
 $btnReload.Add_Click({
     if ($script:updateReady -and (Test-UpdateAvailable)) { Invoke-UpdateRestart; return }   # 新しい版があるときは、更新して再起動
+    try { Show-Splash $null; $script:splash.Refresh() } catch { }   # 読み直しのあいだスプラッシュを出す
     $btnReload.BackColor = $pinColor
     $btnReload.Refresh()
     Invoke-Refresh -Force
@@ -4360,6 +4510,12 @@ Start-AllWatches
 if ($script:updateSource) { $updateTimer.Start() }
 
 $form.Add_Shown({
+    # 起動時のスプラッシュ。うまく出せなかったときはすぐ付箋を出す（付箋が見えないままにならないように）
+    try { Show-Splash { Show-MainAfterSplash } } catch { $form.Opacity = 1 }
+    $safety = New-Object System.Windows.Forms.Timer   # 念のため: 4 秒たっても見えていなければ出す
+    $safety.Interval = 4000
+    $safety.Add_Tick({ param($s, $e) $s.Stop(); $s.Dispose(); if ($form.Opacity -lt 1) { $form.Opacity = 1 } })
+    $safety.Start()
     [NativeDrag]::SetCue($txtSearch.Handle, '単語で検索（スペースで区切るとどれかを含むもの）')
     Reset-InputOptions   # 日付は画面に出てから入れ直す（先に入れると現在の日付に戻ることがある）
     $txtInput.Focus() | Out-Null
@@ -4367,4 +4523,5 @@ $form.Add_Shown({
         [System.Windows.Forms.MessageBox]::Show($form, $script:configWarning, '設定ファイルの確認', 'OK', 'Warning') | Out-Null
     }
 })
+$form.Opacity = 0   # スプラッシュが終わるまで付箋は見せない（Shown でスプラッシュを出し、終わったら少しずつ出す）
 [System.Windows.Forms.Application]::Run($form)
