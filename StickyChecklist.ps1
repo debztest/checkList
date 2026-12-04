@@ -651,12 +651,141 @@ $miClearUnread = $barMenu.Items.Add('更新の目印をすべて消す')
 $miZoomReset = $barMenu.Items.Add('文字の大きさを元に戻す（Ctrl＋0）')
 foreach ($c in $bar, $title, $lblTotals, $updPanel, $lblUpdMsg) { $c.ContextMenuStrip = $barMenu }
 
+# ---------- 角の丸い部品 ----------
+# RoundBox: 入力欄を包む角の丸い枠（LINE 風。入力中はふちが緑）。RoundButton: 角の丸いボタン（絞り込み・共有/個人）
+Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -TypeDefinition @'
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Windows.Forms;
+
+public static class RoundShape {
+    public static GraphicsPath Path(RectangleF r, float radius) {
+        var p = new GraphicsPath();
+        float d = Math.Min(radius * 2, Math.Min(r.Width, r.Height));
+        if (d < 1) { p.AddRectangle(r); return p; }
+        p.AddArc(r.X, r.Y, d, d, 180, 90);
+        p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+        p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+        p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+        p.CloseFigure();
+        return p;
+    }
+    public static Color ParentBack(Control c) {
+        for (Control p = c.Parent; p != null; p = p.Parent) if (p.BackColor.A == 255) return p.BackColor;
+        return SystemColors.Control;
+    }
+}
+
+public class RoundBox : Panel {
+    public Color FillColor = Color.FromArgb(244, 245, 247);
+    public Color BorderColor = Color.FromArgb(222, 224, 228);
+    public Color FocusColor = Color.FromArgb(6, 199, 85);
+    public float Radius = 12;
+    public bool Active;   // 入力中
+    public RoundBox() {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.UserPaint, true);
+    }
+    protected override void OnPaintBackground(PaintEventArgs e) { e.Graphics.Clear(RoundShape.ParentBack(this)); }
+    protected override void OnPaint(PaintEventArgs e) {
+        var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
+        float w = Active ? 2f : 1f;
+        var r = new RectangleF(w / 2, w / 2, Width - w - 1, Height - w - 1);
+        using (var path = RoundShape.Path(r, Radius)) {
+            using (var b = new SolidBrush(FillColor)) g.FillPath(b, path);
+            using (var p = new Pen(Active ? FocusColor : BorderColor, w)) g.DrawPath(p, path);
+        }
+    }
+}
+
+public class RoundButton : Control {
+    public string Caption = "";      // 左に小さく灰色で出す見出し（絞り込み用）
+    public bool AlignLeft;           // 文字を左寄せ（絞り込み用）
+    public bool Arrow;               // 右に ▾
+    public string IconKind = "";     // "people"（共有）, "person"（個人）
+    public Color BorderColor = Color.Empty;
+    public float Radius = 10;
+    bool hover, down;
+    public RoundButton() {
+        SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.UserPaint | ControlStyles.SupportsTransparentBackColor, true);
+        Cursor = Cursors.Hand;
+    }
+    public void PerformClick() { if (Enabled) OnClick(EventArgs.Empty); }
+    protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+    protected override void OnMouseLeave(EventArgs e) { hover = false; down = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnMouseDown(MouseEventArgs e) { down = true; Invalidate(); base.OnMouseDown(e); }
+    protected override void OnMouseUp(MouseEventArgs e) { down = false; Invalidate(); base.OnMouseUp(e); }
+    protected override void OnTextChanged(EventArgs e) { Invalidate(); base.OnTextChanged(e); }
+    protected override void OnEnabledChanged(EventArgs e) { Invalidate(); base.OnEnabledChanged(e); }
+    static Color Shade(Color c, float k) {   // k>0 明るく、k<0 暗く
+        if (k > 0) return Color.FromArgb(c.A, (int)(c.R + (255 - c.R) * k), (int)(c.G + (255 - c.G) * k), (int)(c.B + (255 - c.B) * k));
+        return Color.FromArgb(c.A, (int)(c.R * (1 + k)), (int)(c.G * (1 + k)), (int)(c.B * (1 + k)));
+    }
+    protected override void OnPaintBackground(PaintEventArgs e) { e.Graphics.Clear(RoundShape.ParentBack(this)); }
+    protected override void OnPaint(PaintEventArgs e) {
+        var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+        Color fill = Enabled ? (down ? Shade(BackColor, -0.12f) : hover ? Shade(BackColor, 0.12f) : BackColor) : Color.Gainsboro;
+        Color fore = Enabled ? ForeColor : Color.Gray;
+        var r = new RectangleF(0.5f, 0.5f, Width - 2, Height - 2);
+        using (var path = RoundShape.Path(r, Radius)) {
+            using (var b = new SolidBrush(fill)) g.FillPath(b, path);
+            if (!BorderColor.IsEmpty) using (var p = new Pen(BorderColor, 1)) g.DrawPath(p, path);
+        }
+        int x = AlignLeft ? (int)(Radius * 0.8f) + 2 : 0;
+        int arrowW = Arrow ? 16 : 0;
+        if (AlignLeft) {
+            if (Caption.Length > 0) {
+                using (var cf = new Font(Font.FontFamily, Font.Size * 0.82f)) {
+                    var cs = TextRenderer.MeasureText(Caption, cf);
+                    TextRenderer.DrawText(g, Caption, cf, new Rectangle(x, 0, cs.Width, Height), Color.Gray, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding);
+                    x += cs.Width + 2;
+                }
+            }
+            TextRenderer.DrawText(g, Text, Font, new Rectangle(x, 0, Math.Max(1, Width - x - arrowW - 4), Height), fore, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+        } else {
+            var ts = TextRenderer.MeasureText(Text, Font);
+            int iconW = IconKind.Length > 0 ? (int)(Font.Height * 1.05f) : 0;
+            int gap = iconW > 0 ? 4 : 0;
+            int total = iconW + gap + ts.Width;
+            int left = (Width - total) / 2;
+            if (iconW > 0) DrawIcon(g, new RectangleF(left, (Height - iconW) / 2f, iconW, iconW), fore);
+            TextRenderer.DrawText(g, Text, Font, new Rectangle(left + iconW + gap, 0, ts.Width + 2, Height), fore, TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPadding);
+        }
+        if (Arrow) {
+            float ax = Width - 14, ay = Height / 2f;
+            using (var b = new SolidBrush(Color.Gray)) g.FillPolygon(b, new[] { new PointF(ax, ay - 2), new PointF(ax + 7, ay - 2), new PointF(ax + 3.5f, ay + 2.5f) });
+        }
+    }
+    // 人の形（頭の丸と肩）。people は 2 人
+    void DrawIcon(Graphics g, RectangleF r, Color c) {
+        using (var b = new SolidBrush(c)) {
+            if (IconKind == "people") {
+                Person(g, b, new RectangleF(r.X + r.Width * 0.30f, r.Y, r.Width * 0.70f, r.Height), Color.FromArgb(150, c));
+                Person(g, b, new RectangleF(r.X, r.Y + r.Height * 0.08f, r.Width * 0.72f, r.Height * 0.92f), c);
+            } else Person(g, b, r, c);
+        }
+    }
+    static void Person(Graphics g, Brush b0, RectangleF r, Color c) {
+        using (var b = new SolidBrush(c)) {
+            float hd = r.Width * 0.46f;
+            g.FillEllipse(b, r.X + (r.Width - hd) / 2, r.Y + r.Height * 0.06f, hd, hd);
+            using (var body = new GraphicsPath()) {
+                float bw = r.Width * 0.86f, bh = r.Height * 0.42f;
+                body.AddArc(r.X + (r.Width - bw) / 2, r.Bottom - bh, bw, bh * 2, 180, 180);
+                body.CloseFigure();
+                g.FillPath(b, body);
+            }
+        }
+    }
+}
+'@
+
 # ---------- リスト ----------
 $flow = New-Object System.Windows.Forms.FlowLayoutPanel
 $flow.Dock = 'Fill'
 $flow.FlowDirection = 'TopDown'
 $flow.WrapContents = $false
-$flow.Padding = New-Object System.Windows.Forms.Padding(2, 4, 2, 4)
+$flow.Padding = New-Object System.Windows.Forms.Padding(12, 0, 12, 6)   # 左右に余白
 $flow.AutoScroll = $true
 
 # スクロールできる範囲を「最後の行の下端＋余白」にする（自動の計算だと最後の行が少し見切れるため）
@@ -678,11 +807,56 @@ function Get-RowWidth {
     return [Math]::Max(50, $w)
 }
 
+# ---------- 一覧の見出し（No・状態・完了・タイトル・担当・進捗・日程） ----------
+# 列の位置は、見えている一番上の行の部品の位置に合わせる（倍率を変えてもずれない）
+$listHeader = New-Object System.Windows.Forms.Panel
+$listHeader.Dock = 'Top'
+$listHeader.Height = 24
+$listHeader.GetType().GetProperty('DoubleBuffered', [System.Reflection.BindingFlags]'NonPublic, Instance').SetValue($listHeader, $true, $null)
+$script:headerError = ''
+$listHeader.Add_Paint({
+    param($s, $e)
+    try { Draw-ListHeader $s $e.Graphics } catch { $script:headerError = "$($_.Exception.Message) @ $($_.InvocationInfo.ScriptLineNumber)" }   # 描けなくても赤い × にしない
+})
+function Draw-ListHeader($s, $g) {
+    $lineColor = if ($script:isDark) { [System.Drawing.Color]::FromArgb(85, 85, 90) } else { [System.Drawing.Color]::FromArgb(200, 200, 205) }
+    $pen = New-Object System.Drawing.Pen($lineColor, 1)
+    $g.DrawLine($pen, $flow.Padding.Left, $s.Height - 1, $s.Width - $flow.Padding.Right, $s.Height - 1)
+    $r = @($flow.Controls | Where-Object { $_.Visible } | Sort-Object Top | Select-Object -First 1)[0]
+    if (-not $r) { $pen.Dispose(); return }
+    $t = $r.Tag
+    $x0 = $r.Left
+    $cols = @(
+        @('No', $t.num.Left, $t.num.Right, 'Far'),
+        @('状態', $t.stateCell.Left, $t.stateCell.Right, 'Center'),
+        @('完了', ($t.cb.Left - 4), ($t.cb.Right + 4), 'Center'),   # カンマの並びの中の計算は ( ) で囲む
+        @('タイトル', ($t.cb.Right + 4), $t.roleLbl.Left, 'Near'),
+        @('担当', $t.roleLbl.Left, $t.roleLbl.Right, 'Near'),
+        @('進捗', $t.statusBox.Left, $t.statusBox.Right, 'Center'),
+        @('日程', $t.dueBox.Left, $t.dueBox.Right, 'Center')
+    )
+    $font = New-Object System.Drawing.Font($script:zTiny, [System.Drawing.FontStyle]::Bold)
+    $sf = New-Object System.Drawing.StringFormat
+    $sf.LineAlignment = 'Center'; $sf.Trimming = 'EllipsisCharacter'; $sf.FormatFlags = 'NoWrap'
+    $brush = New-Object System.Drawing.SolidBrush($subColor)
+    $i = 0
+    foreach ($c in $cols) {
+        $sf.Alignment = $c[3]
+        $left = $x0 + $c[1]; $w = [Math]::Max(1, $c[2] - $c[1])
+        $g.DrawString($c[0], $font, $brush, (New-Object System.Drawing.RectangleF([single]$left, 0, [single]$w, [single]($s.Height - 1))), $sf)
+        if ($i -gt 0) { $g.DrawLine($pen, [int]$left, 5, [int]$left, $s.Height - 6) }   # 列の区切り
+        $i++
+    }
+    $brush.Dispose(); $sf.Dispose(); $font.Dispose(); $pen.Dispose()
+}
+$flow.Add_Layout({ $listHeader.Invalidate() })
+$flow.Add_Scroll({ $listHeader.Invalidate() })
+
 # ---------- 絞り込み欄（🔍 ボタンで表示/非表示） ----------
 $filterPanel = New-Object System.Windows.Forms.Panel
 $filterPanel.Dock = 'Top'
 $filterPanel.Height = 87
-$filterPanel.Padding = New-Object System.Windows.Forms.Padding(4, 4, 4, 2)
+$filterPanel.Padding = New-Object System.Windows.Forms.Padding(12, 6, 12, 4)   # 左右に余白
 $filterPanel.BackColor = [System.Drawing.Color]::FromArgb(255, 240, 150)
 $filterPanel.Visible = $false
 
@@ -693,7 +867,17 @@ $fLine1.Height = 25
 $txtSearch = New-Object System.Windows.Forms.TextBox
 $txtSearch.Dock = 'Fill'
 $txtSearch.Font = $fontDays
-$txtSearch.BorderStyle = 'FixedSingle'
+$txtSearch.BorderStyle = 'None'
+$searchHost = New-Object RoundBox   # 角の丸い検索欄
+$searchHost.Dock = 'Fill'
+$searchHost.Padding = New-Object System.Windows.Forms.Padding(12, 5, 10, 2)
+$searchHost.Cursor = 'IBeam'
+$txtSearch.BackColor = $searchHost.FillColor
+$searchHost.Controls.Add($txtSearch)
+$searchHost.Add_Click({ $txtSearch.Focus() | Out-Null })
+$txtSearch.Add_Enter({ $searchHost.Active = $true; $searchHost.Invalidate() })
+$txtSearch.Add_Leave({ $searchHost.Active = $false; $searchHost.Invalidate() })
+$searchHost.Add_Resize({ param($s, $e) $s.Radius = [single]($s.Height / 2) })
 
 $lblCount = New-Object System.Windows.Forms.Label
 $lblCount.Dock = 'Right'
@@ -713,7 +897,7 @@ $btnFilterReset.Cursor = 'Hand'
 $btnFilterReset.TabStop = $false
 $tip.SetToolTip($btnFilterReset, '絞り込みを全部解除')
 
-$fLine1.Controls.Add($txtSearch)
+$fLine1.Controls.Add($searchHost)
 $fLine1.Controls.Add($lblCount)
 $fLine1.Controls.Add($btnFilterReset)
 
@@ -765,20 +949,27 @@ $cmbDone   = New-FilterCombo '完了' @('すべて', '未完了', '完了') 'チ
 $cmbImp    = New-FilterCombo '重要' @('すべて', '重要のみ', '重要以外') '重要かどうかで絞り込み'
 $cmbDue    = New-FilterCombo '期日' @('すべて', '期限切れ', '今日まで', '3日以内', '7日以内', '期日あり', '期日なし') '期日で絞り込み（「今日まで」「○日以内」は期限切れも含む）'
 # ステータスの絞り込み（▾ でチェック付きの一覧。チェックを外したステータスを隠す。設定は覚えておく）
-$btnStatusFilter = New-Object System.Windows.Forms.Button
-$btnStatusFilter.Dock = 'Fill'
-$btnStatusFilter.Margin = New-Object System.Windows.Forms.Padding(0, 2, 3, 0)
-$btnStatusFilter.FlatStyle = 'Flat'
-$btnStatusFilter.FlatAppearance.BorderColor = [System.Drawing.Color]::DarkGray
-$btnStatusFilter.BackColor = [System.Drawing.Color]::White
-$btnStatusFilter.Font = $fontDays
-$btnStatusFilter.TextAlign = 'MiddleLeft'
-$btnStatusFilter.Cursor = 'Hand'
-$btnStatusFilter.TabStop = $false
+# 絞り込みの角の丸いボタン（見出しを左に小さく、右に ▾）
+function New-FilterPill([string]$caption) {
+    $b = New-Object RoundButton
+    $b.Caption = $caption
+    $b.AlignLeft = $true
+    $b.Arrow = $true
+    $b.Dock = 'Fill'
+    $b.Margin = New-Object System.Windows.Forms.Padding(3, 3, 3, 3)
+    $b.BackColor = [System.Drawing.Color]::White
+    $b.ForeColor = [System.Drawing.Color]::Black
+    $b.BorderColor = [System.Drawing.Color]::FromArgb(212, 214, 220)
+    $b.Radius = 12
+    $b.Font = $fontDays
+    $b.TabStop = $false
+    return $b
+}
+$btnStatusFilter = New-FilterPill 'ステータス'
 
 function Update-StatusFilterButton {
     $shown = @($statusList | Where-Object { -not $script:hiddenStatuses.Contains($_) })
-    $btnStatusFilter.Text = if ($shown.Count -eq $statusList.Count) { 'ステータス　すべて ▾' } elseif ($shown.Count -eq 0) { 'ステータス　なし ▾' } else { "ステータス　$($shown.Count)/$($statusList.Count) ▾" }
+    $btnStatusFilter.Text = if ($shown.Count -eq $statusList.Count) { 'すべて' } elseif ($shown.Count -eq 0) { 'なし' } else { "$($shown.Count)/$($statusList.Count)" }
     $tip.SetToolTip($btnStatusFilter, 'ステータスで絞り込み' + $(if ($script:hiddenStatuses.Count) { "（隠す: $($script:hiddenStatuses -join '、')）" } else { '' }))
 }
 
@@ -818,16 +1009,7 @@ $cmbShare  = New-FilterCombo '共有' @('すべて', '共有のみ', '自分用�
 $script:assignNames = New-Object System.Collections.Generic.List[string]   # 選んだ人（'*none' は担当なし）
 $script:assignMain = $true    # Main を見る
 $script:assignSub = $true     # Sub を見る
-$btnAssignFilter = New-Object System.Windows.Forms.Button
-$btnAssignFilter.Dock = 'Fill'
-$btnAssignFilter.Margin = New-Object System.Windows.Forms.Padding(0, 2, 3, 0)
-$btnAssignFilter.FlatStyle = 'Flat'
-$btnAssignFilter.FlatAppearance.BorderColor = [System.Drawing.Color]::DarkGray
-$btnAssignFilter.BackColor = [System.Drawing.Color]::White
-$btnAssignFilter.Font = $fontDays
-$btnAssignFilter.TextAlign = 'MiddleLeft'
-$btnAssignFilter.Cursor = 'Hand'
-$btnAssignFilter.TabStop = $false
+$btnAssignFilter = New-FilterPill '担当'
 
 function Get-AssignLabel([string]$n) {
     if ($n -eq '*none') { return '担当なし' }
@@ -839,7 +1021,7 @@ function Update-AssignFilterButton {
     $sel = @($script:assignNames)
     $what = if ($sel.Count -eq 0) { 'すべて' } elseif ($sel.Count -le 2) { (@($sel | ForEach-Object { if ($_ -eq '*none') { '担当なし' } elseif ($_ -eq $script:me) { '自分' } else { $_ } }) -join '・') } else { "$($sel.Count)件" }
     $role = if ($sel.Count -and -not ($script:assignMain -and $script:assignSub)) { $(if ($script:assignMain) { '（Main）' } else { '（Sub）' }) } else { '' }
-    $btnAssignFilter.Text = "担当　$what$role ▾"
+    $btnAssignFilter.Text = "$what$role"
     $tip.SetToolTip($btnAssignFilter, '担当者で絞り込み（チェックした人が Main か Sub の項目。何も選ばなければすべて）' +
         $(if ($sel.Count) { "`n選択中: $((@($sel | ForEach-Object { Get-AssignLabel $_ })) -join '、')　対象: $(@($(if ($script:assignMain) { 'Main' }), $(if ($script:assignSub) { 'Sub' })) -join '・')" } else { '' }))
 }
@@ -900,12 +1082,40 @@ function Test-AssignMatch($t) {
     return $false
 }
 
-$fGrid.Controls.Add($cmbDone, 0, 0)
-$fGrid.Controls.Add($cmbImp, 1, 0)
-$fGrid.Controls.Add($cmbDue, 2, 0)
+# 完了・重要・期日・共有は、プルダウン（見えない。選んだ値を持つだけ）を角の丸いボタンから選ぶ
+function New-ComboPill($combo) {
+    $b = New-FilterPill $combo.AccessibleName
+    $b.Text = [string]$combo.SelectedItem
+    $b.Tag = $combo
+    $combo.Tag = $b
+    $tip.SetToolTip($b, $tip.GetToolTip($combo))
+    $combo.Add_SelectedIndexChanged({ param($s, $e) $s.Tag.Text = [string]$s.SelectedItem })
+    $b.Add_Click({
+        param($s, $e)
+        $c = $s.Tag
+        $m = New-Object System.Windows.Forms.ContextMenuStrip
+        $m.Font = $s.Font
+        for ($i = 0; $i -lt $c.Items.Count; $i++) {
+            $mi = New-Object System.Windows.Forms.ToolStripMenuItem([string]$c.Items[$i])
+            $mi.Tag = $i
+            $mi.Checked = ($i -eq $c.SelectedIndex)
+            $mi.Add_Click({ param($x, $y) $c.SelectedIndex = [int]$x.Tag }.GetNewClosure())
+            $m.Items.Add($mi) | Out-Null
+        }
+        $m.Add_Closed({ param($x, $y) $x.BeginInvoke([Action]{ $x.Dispose() }.GetNewClosure()) | Out-Null })
+        $m.Show($s, 0, $s.Height)
+    })
+    return $b
+}
+$pillDone = New-ComboPill $cmbDone
+$pillImp = New-ComboPill $cmbImp
+$pillDue = New-ComboPill $cmbDue
+$pillShare = New-ComboPill $cmbShare
+$fGrid.Controls.Add($pillDone, 0, 0)
+$fGrid.Controls.Add($pillImp, 1, 0)
+$fGrid.Controls.Add($pillDue, 2, 0)
 $fGrid.Controls.Add($btnStatusFilter, 0, 1)
-$fGrid.SetColumnSpan($btnStatusFilter, 1)
-$fGrid.Controls.Add($cmbShare, 1, 1)
+$fGrid.Controls.Add($pillShare, 1, 1)
 $fGrid.Controls.Add($btnAssignFilter, 2, 1)
 
 $filterPanel.Controls.Add($fLine1)
@@ -915,7 +1125,7 @@ $filterPanel.Controls.Add($fGrid)
 $bottom = New-Object System.Windows.Forms.Panel
 $bottom.Dock = 'Bottom'
 $bottom.Height = 116
-$bottom.Padding = New-Object System.Windows.Forms.Padding(4, 3, 4, 3)
+$bottom.Padding = New-Object System.Windows.Forms.Padding(12, 6, 12, 6)   # 左右に余白
 
 $line1 = New-Object System.Windows.Forms.Panel
 $line1.Dock = 'Top'
@@ -942,29 +1152,22 @@ function Add-Placeholder($tb, [string]$text) {
     $tb.Add_Leave({ param($s, $e) $s.Tag.Visible = ($s.Text -eq '') })
 }
 
-# 入力欄は白い枠で包み、内側に少し余白を取る（文字カーソルが枠にくっついて見えにくいため）。
-# 入力中の欄は枠をオレンジの太線にして、どこに入力しているか分かるようにする。
-$inputFocusColor = [System.Drawing.Color]::FromArgb(235, 150, 30)
+# 入力欄は LINE 風の角の丸い枠（薄い灰色）で包み、内側に余白を取る。入力中の欄はふちを緑にして、どこに入力しているか分かるようにする
 function New-InputHost($tb) {
-    $h = New-Object System.Windows.Forms.Panel
-    $h.BackColor = [System.Drawing.Color]::White
-    $h.Padding = New-Object System.Windows.Forms.Padding(6, 5, 3, 2)
+    $h = New-Object RoundBox
+    $h.Radius = 14
+    $h.Padding = New-Object System.Windows.Forms.Padding(12, 7, 8, 4)
+    $h.Margin = New-Object System.Windows.Forms.Padding(0)
     $h.Cursor = 'IBeam'
     $tb.BorderStyle = 'None'
     $tb.Dock = 'Fill'
+    $tb.BackColor = $h.FillColor
+    $tb.ForeColor = [System.Drawing.Color]::Black
+    if ($tb.Tag -is [System.Windows.Forms.Label]) { $tb.Tag.BackColor = $h.FillColor }   # 薄い案内文字
     $h.Controls.Add($tb)
-    $h.Add_Paint({
-        param($s, $e)
-        $focused = $s.Controls[0].Focused
-        $w = if ($focused) { 2 } else { 1 }
-        $p = New-Object System.Drawing.Pen($(if ($focused) { $inputFocusColor } else { [System.Drawing.Color]::DarkGray }), $w)
-        $off = [int]($w / 2)
-        $e.Graphics.DrawRectangle($p, $off, $off, $s.ClientSize.Width - $w, $s.ClientSize.Height - $w)
-        $p.Dispose()
-    })
     $h.Add_Click({ param($s, $e) $s.Controls[0].Focus() | Out-Null })   # 余白を押しても入力欄へ
-    $tb.Add_Enter({ param($s, $e) $s.Parent.Invalidate() })
-    $tb.Add_Leave({ param($s, $e) $s.Parent.Invalidate() })
+    $tb.Add_Enter({ param($s, $e) $s.Parent.Active = $true; $s.Parent.Invalidate() })
+    $tb.Add_Leave({ param($s, $e) $s.Parent.Active = $false; $s.Parent.Invalidate() })
     return $h
 }
 
@@ -993,23 +1196,22 @@ $line1.Add_Resize({
 
 # 追加ボタン: 左が「共有」（共有先の人に共有して追加）、右が「個人」（自分用に追加）。Enter は最後に押したほうで追加
 $script:addShared = $false
-function New-AddButton([string]$text) {
-    $b = New-Object System.Windows.Forms.Button
+function New-AddButton([string]$text, [string]$icon) {
+    $b = New-Object RoundButton   # 角の丸いボタン（人のアイコン付き）
     $b.Text = $text
-    $b.FlatStyle = 'Flat'
-    $b.FlatAppearance.BorderSize = 0   # 枠なし（色だけで見分ける）
+    $b.IconKind = $icon
+    $b.Radius = 14
     $b.Font = $fontBar
-    $b.Cursor = 'Hand'
     $b.TabStop = $false
     return $b
 }
-$btnAddShared = New-AddButton '共有'
+$btnAddShared = New-AddButton '共有' 'people'
 $btnAddShared.Dock = 'Left'
 $btnAddShared.Width = 64
 $btnAddGap = New-Object System.Windows.Forms.Panel   # 2つのボタンのすき間
 $btnAddGap.Dock = 'Left'
 $btnAddGap.Width = 3
-$btnAddPersonal = New-AddButton '個人'
+$btnAddPersonal = New-AddButton '個人' 'person'
 $btnAddPersonal.Dock = 'Fill'
 $addHost = New-Object System.Windows.Forms.Panel
 $addHost.Dock = 'Right'
@@ -1057,21 +1259,31 @@ $dtpDue.Font = $fontDays
 $tip.SetToolTip($dtpDue, 'チェックを入れると期日を設定')
 
 # 時刻（チェックを入れたときだけ使う。DateTimePicker 自体のチェックだと、未設定時に現在時刻が出てしまうので別にする）
-$chkTime = New-Object System.Windows.Forms.CheckBox
-$chkTime.Dock = 'Left'
-$chkTime.Width = 22
-$chkTime.Padding = New-Object System.Windows.Forms.Padding(6, 0, 0, 0)
-$tip.SetToolTip($chkTime, 'チェックを入れると時刻も設定（24時間表示）')
 
-$dtpTime = New-Object System.Windows.Forms.DateTimePicker
-$dtpTime.Format = 'Custom'
-$dtpTime.CustomFormat = 'HH:mm'
-$dtpTime.ShowUpDown = $true
-$dtpTime.Dock = 'Left'
-$dtpTime.Width = 58
-$dtpTime.Font = $fontDays
-$dtpTime.Enabled = $false
-$chkTime.Add_CheckedChanged({ $dtpTime.Enabled = $chkTime.Checked })
+# 時刻: 入力するか一覧から選ぶ（チェック不要）。空欄なら時刻なし。17:00・1700・17 などで入れられる
+$cmbTime = New-Object System.Windows.Forms.ComboBox
+$cmbTime.DropDownStyle = 'DropDown'   # 自動補完は使わない（一覧を作り直すと落ちることがあるため。ここは作り直さないが念のため）
+$cmbTime.Dock = 'Left'
+$cmbTime.Width = 66
+$cmbTime.Font = $fontDays
+$cmbTime.Items.Add('') | Out-Null
+for ($h = 7; $h -le 21; $h++) { foreach ($mm in '00', '30') { $cmbTime.Items.Add(("{0:00}:{1}" -f $h, $mm)) | Out-Null } }
+$cmbTime.MaxDropDownItems = 12
+$tip.SetToolTip($cmbTime, '時刻（入力するか一覧から選ぶ。空欄なら時刻なし）')
+$timeGap = New-Object System.Windows.Forms.Panel   # 期日との間
+$timeGap.Dock = 'Left'
+$timeGap.Width = 6
+# 時刻の欄の値: 空欄なら ''、読めなければ $null、読めれば HH:mm
+function Get-InputTime {
+    $t = ($cmbTime.Text -replace '[\s　]', '').Replace('：', ':')
+    if (-not $t) { return '' }
+    if ($t -match '^(\d{1,2}):(\d{1,2})$') { $h = [int]$Matches[1]; $m = [int]$Matches[2] }
+    elseif ($t -match '^(\d{3,4})$') { $h = [int]($t.Substring(0, $t.Length - 2)); $m = [int]($t.Substring($t.Length - 2)) }
+    elseif ($t -match '^(\d{1,2})$') { $h = [int]$t; $m = 0 }
+    else { return $null }
+    if ($h -gt 23 -or $m -gt 59) { return $null }
+    return ("{0:00}:{1:00}" -f $h, $m)
+}
 
 # 担当（Main）。既定は自分（記載者）。一覧にない名前も入力できる。空欄でも自分
 $lblInAssignee = New-Object System.Windows.Forms.Label
@@ -1129,8 +1341,8 @@ $line2.Controls.Add($cmbInSub)
 $line2.Controls.Add($lblInSub)
 $line2.Controls.Add($cmbInAssignee)
 $line2.Controls.Add($lblInAssignee)
-$line2.Controls.Add($dtpTime)
-$line2.Controls.Add($chkTime)
+$line2.Controls.Add($cmbTime)
+$line2.Controls.Add($timeGap)
 $line2.Controls.Add($dtpDue)
 $line2.Controls.Add($lblDue)
 
@@ -1200,6 +1412,8 @@ function Set-Theme([string]$name) {
     $form.ForeColor = $textColor                       # ラベルやボタンの文字は、これを引き継ぐ
     $bar.BackColor = $barColor
     $filterPanel.BackColor = Get-MixColor $noteColor $barColor 0.5
+    $listHeader.BackColor = Get-MixColor $noteColor $barColor 0.25
+    $listHeader.Invalidate()
     $typingBar.BackColor = $barColor; $typingBar.ForeColor = $textColor
     $btnReload.BackColor = $barColor
     foreach ($r in $flow.Controls) {
@@ -1257,6 +1471,7 @@ $bottom.Controls.Add($line2)
 $bottom.Controls.Add($line1)
 
 $form.Controls.Add($flow)
+$form.Controls.Add($listHeader)    # 一覧の見出し（絞り込み欄の下）
 $form.Controls.Add($filterPanel)   # バーの下に出る
 $form.Controls.Add($bar)
 $form.Controls.Add($bottom)
@@ -1280,8 +1495,7 @@ function Reset-InputOptions {
     $txtKey.Text = ''
     $dtpDue.Value = (Get-Date).Date
     $dtpDue.Checked = $false
-    $dtpTime.Value = (Get-Date).Date.AddHours(17)
-    $chkTime.Checked = $false
+    $cmbTime.Text = ''
     $tglImportant.Tag = $false
     $tglImportant.Invalidate()
     Set-PickerScope $scopeInput @()
@@ -1824,7 +2038,7 @@ function Update-Row($row) {
     $t.roleLbl.Font = if ($mine) { New-Object System.Drawing.Font($script:zTiny, [System.Drawing.FontStyle]::Bold) } else { $script:zTiny }
     $need = 0
     foreach ($x in $parts) { $need = [Math]::Max($need, [System.Windows.Forms.TextRenderer]::MeasureText($x, $t.roleLbl.Font).Width) }
-    $t.roleLbl.Width = [Math]::Max($cw.role, $need) + $t.roleLbl.Padding.Horizontal
+    $t.roleLbl.Width = [Math]::Max($cw.role, $need) + $t.roleLbl.Padding.Horizontal + 8   # 太字のとき折り返さないよう少し余裕
 
     # 添付
     $t.clip.Visible = $t.files.Count -gt 0
@@ -1835,8 +2049,10 @@ function Update-Row($row) {
     }
 
     # 他の人が更新した項目は色を付ける（触ると消える）
-    $row.BackColor = if ($t.selected) { $selectColor } elseif ($t.current) { $currentColor } else { [System.Drawing.Color]::Transparent }   # 選択中 > 今の行（他の人の更新は背景色ではなく「更新」「New」の札で出す）
-    $t.label.BackColor = if ($t.selected) { $selectColor } elseif ($t.current) { $currentColor } else { $noteColor }   # テキストボックスは透明にできないので同じ色に
+    $hl = $t.highlightUntil -and (Get-Date) -lt $t.highlightUntil   # 追加したばかり（10秒）
+    $row.BackColor = if ($t.selected) { $selectColor } elseif ($t.current) { $currentColor } elseif ($hl) { $addedColor } else { [System.Drawing.Color]::Transparent }   # 選択中 > 今の行（他の人の更新は背景色ではなく「更新」「New」の札で出す）
+    $t.label.BackColor = if ($t.selected) { $selectColor } elseif ($t.current) { $currentColor } elseif ($hl) { $addedColor } else { $noteColor }
+    if ($hl -and -not $t.selected -and -not $t.current) { $t.label.ForeColor = [System.Drawing.Color]::Black }   # テキストボックスは透明にできないので同じ色に
 
     if ($t.shared) {
         $shareTip = "共有: $(Get-ScopeLabel $t)`n記載者: $($t.owner)"
@@ -1886,7 +2102,7 @@ function Update-RowHeight($row) {
     $t = $row.Tag
     $memoH = 0
     if ($t.memoHost.Visible) {
-        $left = $t.num.Width + $t.toggle.Width + $(if ($t.important) { $t.badge.Width } else { 0 }) + $(if ($t.shared) { $t.shareBadge.Width } else { 0 }) + 2   # □の位置にそろえる
+        $left = $t.num.Width + $t.stateCell.Width + 2   # □の位置にそろえる
         $t.memoHost.Padding = New-Object System.Windows.Forms.Padding($left, 0, 8, 4)
         $mw = [Math]::Max(20, $row.Width - $t.memoHost.Padding.Horizontal - 10)
         $mt = if ($t.memo.Text -eq '') { 'あ' } else { $t.memo.Text + ' ' }
@@ -2120,8 +2336,9 @@ function Apply-Filter {
     $lblCount.Text = "${shown}/${total}件"
     # 絞り込んでいる項目には色を付ける
     $on = [System.Drawing.Color]::FromArgb(255, 214, 120)
-    foreach ($c in $cmbDone, $cmbImp, $cmbDue, $cmbShare) { $c.BackColor = if ($c.SelectedIndex -gt 0) { $on } else { [System.Drawing.Color]::White }; $c.Invalidate() }
-    $txtSearch.BackColor = if ($words.Count) { $on } else { [System.Drawing.Color]::White }
+    foreach ($c in $cmbDone, $cmbImp, $cmbDue, $cmbShare) { $c.Tag.BackColor = if ($c.SelectedIndex -gt 0) { $on } else { [System.Drawing.Color]::White }; $c.Tag.Text = [string]$c.SelectedItem; $c.Tag.Invalidate() }
+    $txtSearch.BackColor = if ($words.Count) { $on } else { [System.Drawing.Color]::FromArgb(244, 245, 247) }
+    $searchHost.FillColor = $txtSearch.BackColor; $searchHost.Invalidate()
     $btnStatusFilter.BackColor = if ($script:hiddenStatuses.Count) { $on } else { [System.Drawing.Color]::White }
     $btnAssignFilter.BackColor = if ($script:assignNames.Count) { $on } else { [System.Drawing.Color]::White }
     Update-Numbers
@@ -2268,6 +2485,7 @@ $flashTimer.Add_Tick({
             $t.unread = $false
             $changed = $true
         }
+        if ($t.highlightUntil -and $now -ge $t.highlightUntil) { $t.highlightUntil = $null; Update-Row $r }   # 追加したばかりの色を消す
     }
     if ($changed) { Update-Totals }
 })
@@ -2397,6 +2615,10 @@ function New-Row {
             $script:selLabel = $s
             $copyPop.Tag = $s
             $copyPop.Show($s, (New-Object System.Drawing.Point(($e.X + 4), ($e.Y + 14))))
+        }
+        # 文字の上をクリック（選ばずに）したら、詳細の画面を出す（Ctrl・Shift は選択用なので除く）
+        elseif ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left -and [System.Windows.Forms.Control]::ModifierKeys -eq [System.Windows.Forms.Keys]::None -and -not (Test-BlankText $s $e.Location)) {
+            Show-DetailDialog (Get-RowOf $s)
         }
     })
     $label.Add_KeyDown({
@@ -2539,7 +2761,15 @@ function New-Row {
     $toggle.FlatAppearance.BorderSize = 0
     $toggle.Cursor = 'Hand'
     $toggle.TabStop = $false
-    $toggle.Add_Click({ param($s, $e) Switch-Memo $s.Parent })
+    $toggle.Add_Click({ param($s, $e) Switch-Memo (Get-RowOf $s) })
+
+    # 「状態」の列: 重要・共有・▼ を決まった幅の箱に入れる（丸がない行でも ☑ やタイトルの位置がそろうように）
+    $stateCell = New-Object System.Windows.Forms.Panel
+    $stateCell.Dock = 'Left'
+    $stateCell.ContextMenuStrip = $menu
+    $stateCell.Controls.Add($toggle)
+    $stateCell.Controls.Add($shareBadge)
+    $stateCell.Controls.Add($badge)   # 左から: 重要・共有・▼
 
     # 詳細メモ欄（行の下側。▼で表示）
     $memoHost = New-Object System.Windows.Forms.Panel
@@ -2600,21 +2830,19 @@ function New-Row {
     $row.Controls.Add($statusBox)
     $row.Controls.Add($dueBox)
     # ✎ と × は置かない（右クリックの「編集」「削除」から）
-    $row.Controls.Add($toggle)
-    $row.Controls.Add($shareBadge)
-    $row.Controls.Add($badge)
+    $row.Controls.Add($stateCell)
     $row.Controls.Add($num)
     $row.Controls.Add($memoHost)
     $row.Tag = [pscustomobject]@{
         cb = $cb; label = $label; labelHost = $labelHost; flashLbl = $flashLbl; hitLbl = $hitLbl; hitWhere = @(); roleLbl = $roleLbl; edit = $edit; del = $del; clip = $clip; dueBox = $dueBox; statusBox = $statusBox; badge = $badge; shareBadge = $shareBadge
-        toggle = $toggle; memoHost = $memoHost; memo = $memo; memoInfo = $memoInfo; num = $num
+        toggle = $toggle; stateCell = $stateCell; memoHost = $memoHost; memo = $memo; memoInfo = $memoInfo; num = $num
         id = ''; key = ''; text = ''; important = $false; due = $null; time = ''; dueAt = $null; status = '未着手'; note = ''; files = @(); createdAt = ''; assignee = ''; subAssignee = ''
         shared = $false; owner = ''; scope = @(); updatedAt = ''; updatedBy = ''
-        seq = (++$script:seq); shown = $true; dirty = $false; unread = $false; lastClick = 0; lastBlankClick = 0; selected = $false; current = $false; flashUntil = $null
+        seq = (++$script:seq); shown = $true; dirty = $false; unread = $false; lastClick = 0; lastBlankClick = 0; selected = $false; current = $false; flashUntil = $null; highlightUntil = $null
     }
 
     # ファイルを行にドラッグ＆ドロップすると添付
-    foreach ($c in @($row) + @($row.Controls | Where-Object { $_ -ne $memoHost }) + @($label)) {
+    foreach ($c in @($row) + @($row.Controls | Where-Object { $_ -ne $memoHost }) + @($label, $badge, $shareBadge)) {
         $c.AllowDrop = $true
         $c.Add_DragEnter({
             param($s, $e)
@@ -2640,7 +2868,7 @@ function New-Row {
         })
     }
     # 文字以外のところ（余白・番号・札・担当・期日など）のダブルクリックでチェック。ボタン類と □（独自に処理）は除く
-    foreach ($c in @($row, $labelHost, $flashLbl, $roleLbl, $dueBox, $badge, $shareBadge, $num)) {
+    foreach ($c in @($row, $labelHost, $flashLbl, $roleLbl, $dueBox, $badge, $shareBadge, $stateCell, $num)) {
         $c.Add_MouseUp({ param($s, $e) Test-RowDoubleClick $s $e | Out-Null })
     }
     Apply-RowScale $row   # アイコン・余白を今の倍率に
@@ -2666,11 +2894,17 @@ function Add-FromInput([bool]$shared) {
     $shared = $sharingOn -and $shared
     if ($script:addShared -ne $shared) { $script:addShared = $shared; Update-AddButtons }
     if ($text -ne '') {
-        $due = if ($dtpDue.Checked) { $dtpDue.Value.Date } elseif ($chkTime.Checked) { (Get-Date).Date } else { $null }   # 時刻だけなら今日
+        $tm = Get-InputTime
+        if ($null -eq $tm) {
+            [System.Windows.Forms.MessageBox]::Show($form, "時刻は 17:00 のように入れてください（空欄なら時刻なし）。", '時刻', 'OK', 'Information') | Out-Null
+            $cmbTime.Focus() | Out-Null
+            return
+        }
+        $due = if ($dtpDue.Checked) { $dtpDue.Value.Date } elseif ($tm) { (Get-Date).Date } else { $null }   # 時刻だけなら今日
         $rec = @{
             id = New-Id; done = '0'; important = [string][int][bool]$tglImportant.Tag
             due = $(if ($due) { $due.ToString('yyyy-MM-dd') } else { '' })
-            time = $(if ($due -and $chkTime.Checked) { $dtpTime.Value.ToString('HH:mm') } else { '' })
+            time = $(if ($due -and $tm) { $tm } else { '' })
             status = '未着手'; key = $key; text = $text; memo = ''
             owner = $script:me; scope = $(if ($shared) { if ($scopeInput.Tag.Count -eq 0) { '全員' } else { $scopeInput.Tag -join ',' } } else { '' })
             updatedAt = ''; updatedBy = ''; note = ''; files = ''
@@ -2686,7 +2920,11 @@ function Add-FromInput([bool]$shared) {
         Register-KeyUse $key
         Sort-Rows
         Apply-Filter
-        if ($row.Visible) { $flow.ScrollControlIntoView($row) }
+        if (-not $row.Tag.shown) { Reset-Filter }   # 絞り込みで見えないときは、絞り込みを外して見せる
+        # 追加した行へ移って、10秒間色を付ける
+        $row.Tag.highlightUntil = (Get-Date).AddSeconds(10)
+        Update-Row $row
+        $flow.ScrollControlIntoView($row)
         $txtInput.Text = ''
         Reset-InputOptions
         $form.Update()   # 共有フォルダへの書き込み（少し時間がかかる）の前に、追加した行を先に画面に出す
@@ -3286,6 +3524,151 @@ function Move-RowStore($row, [bool]$toShared) {
     return $true
 }
 
+# ---------- 詳細の画面（タイトルをクリック） ----------
+# 案件・内容・状態・担当・期日・共有・記載者・更新、詳細メモ、添付（画像は小さく表示）、変更履歴をまとめて見る
+function Show-DetailDialog($row) {
+    if (-not $row) { return }
+    $t = $row.Tag
+    Clear-Unread $row
+    $dlg = New-Object System.Windows.Forms.Form
+    $dlg.Text = '詳細'
+    $dlg.StartPosition = 'CenterParent'
+    $dlg.MinimizeBox = $false; $dlg.MaximizeBox = $false; $dlg.ShowInTaskbar = $false
+    $dlg.TopMost = $form.TopMost
+    $dlg.BackColor = $noteColor; $dlg.ForeColor = $textColor
+    $dlg.Font = $fontDays
+    $dlg.ClientSize = New-Object System.Drawing.Size(560, 640)
+    $dlg.MinimumSize = New-Object System.Drawing.Size(420, 420)
+    $dlg.Padding = New-Object System.Windows.Forms.Padding(14, 12, 14, 12)
+
+    $body = New-Object System.Windows.Forms.Panel   # 中身（縦に並べる。はみ出したらスクロール）
+    $body.Dock = 'Fill'
+    $body.AutoScroll = $true
+    $items = New-Object System.Collections.ArrayList   # 上から順（Dock Top は後から足したものが上になるので、最後に逆順で足す）
+    function Add-Section([string]$text) {
+        $l = New-Object System.Windows.Forms.Label
+        $l.Text = $text; $l.Dock = 'Top'; $l.Height = 26
+        $l.Font = New-Object System.Drawing.Font($fontDays, [System.Drawing.FontStyle]::Bold)
+        $l.ForeColor = $subColor
+        $l.TextAlign = 'BottomLeft'
+        $items.Add($l) | Out-Null
+    }
+
+    # タイトル
+    $lt = New-Object System.Windows.Forms.Label
+    $lt.Text = Get-DisplayText $t
+    $lt.Font = New-Object System.Drawing.Font('Yu Gothic UI', 12, [System.Drawing.FontStyle]::Bold)
+    $lt.Dock = 'Top'
+    $lt.UseMnemonic = $false
+    $lt.Height = [System.Windows.Forms.TextRenderer]::MeasureText($lt.Text, $lt.Font, (New-Object System.Drawing.Size(500, 1000)), [System.Windows.Forms.TextFormatFlags]::WordBreak).Height + 6
+    $items.Add($lt) | Out-Null
+
+    # 基本情報（左に項目名、右に値）
+    $info = New-Object System.Windows.Forms.TableLayoutPanel
+    $info.Dock = 'Top'
+    $info.ColumnCount = 2
+    $info.AutoSize = $true
+    $info.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle([System.Windows.Forms.SizeType]::Absolute, 90))) | Out-Null
+    $info.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle([System.Windows.Forms.SizeType]::Percent, 100))) | Out-Null
+    $created = Get-CreatedAt $t
+    $pairs = @(
+        @('ステータス', ([string]$t.status + $(if ($t.note) { "（$($t.note)）" } else { '' }))),
+        @('担当', (Get-PersonText $t.assignee)),
+        @('サブ担当', (Get-PersonText $t.subAssignee)),
+        @('期日', $(if ($t.due) { $t.due.ToString('yyyy/MM/dd (ddd)') + $(if ($t.time) { ' ' + $t.time } else { '' }) } else { '—' })),
+        @('重要', $(if ($t.important) { '重要' } else { '—' })),
+        @('共有', $(if ($t.shared) { Get-ScopeLabel $t } else { '自分用' })),
+        @('記載者', ((Get-PersonText $t.owner) + $(if ($created) { '　' + $created.Replace('-', '/') } else { '' }))),
+        @('最終更新', $(if ($t.updatedBy) { "$($t.updatedBy)　$($t.updatedAt.Replace('-', '/'))" } else { '—' }))
+    )
+    foreach ($pr in $pairs) {
+        $k = New-Object System.Windows.Forms.Label; $k.Text = $pr[0]; $k.AutoSize = $true; $k.ForeColor = $subColor; $k.Margin = New-Object System.Windows.Forms.Padding(0, 3, 0, 3)
+        $v = New-Object System.Windows.Forms.Label; $v.Text = [string]$pr[1]; $v.AutoSize = $true; $v.MaximumSize = New-Object System.Drawing.Size(420, 0); $v.UseMnemonic = $false; $v.Margin = New-Object System.Windows.Forms.Padding(0, 3, 0, 3)
+        $info.Controls.Add($k); $info.Controls.Add($v)
+    }
+    $items.Add($info) | Out-Null
+
+    # 詳細メモ
+    Add-Section '詳細メモ'
+    $memo = New-Object System.Windows.Forms.TextBox
+    $memo.Multiline = $true; $memo.ReadOnly = $true; $memo.ScrollBars = 'Vertical'; $memo.WordWrap = $true
+    $memo.Text = $(if ($t.memo.Text.Trim()) { $t.memo.Text } else { '（なし）' })
+    $memo.BackColor = $memoBack; $memo.ForeColor = $textColor
+    $memo.Dock = 'Top'; $memo.Height = 90
+    $items.Add($memo) | Out-Null
+
+    # 添付（画像は小さく表示。押すと開く）
+    Add-Section "添付（$($t.files.Count)件）"
+    $files = New-Object System.Windows.Forms.FlowLayoutPanel
+    $files.Dock = 'Top'; $files.AutoSize = $true; $files.WrapContents = $true; $files.MaximumSize = New-Object System.Drawing.Size(520, 0)
+    if ($t.files.Count -eq 0) {
+        $none = New-Object System.Windows.Forms.Label; $none.Text = '（なし）'; $none.AutoSize = $true; $files.Controls.Add($none)
+    }
+    $imageExt = '.png', '.jpg', '.jpeg', '.gif', '.bmp'
+    foreach ($name in $t.files) {
+        $path = Join-Path (Get-AttachDir $t) $name
+        $ext = [System.IO.Path]::GetExtension($name).ToLowerInvariant()
+        if ($imageExt -contains $ext -and (Test-Path -LiteralPath $path)) {
+            $pb = New-Object System.Windows.Forms.PictureBox
+            $pb.Size = New-Object System.Drawing.Size(120, 90)
+            $pb.SizeMode = 'Zoom'
+            $pb.BorderStyle = 'FixedSingle'
+            $pb.Cursor = 'Hand'
+            try { $bytes = [System.IO.File]::ReadAllBytes($path); $pb.Image = [System.Drawing.Image]::FromStream((New-Object System.IO.MemoryStream(, $bytes))) } catch { }   # ファイルを開いたままにしない
+            $pb.Tag = $name
+            $tipD = New-Object System.Windows.Forms.ToolTip; $tipD.SetToolTip($pb, "$name（クリックで開く）")
+            $pb.Add_Click({ param($s, $e) Open-Attachment $t ([string]$s.Tag) }.GetNewClosure())
+            $files.Controls.Add($pb)
+        } else {
+            $ll = New-Object System.Windows.Forms.LinkLabel
+            $ll.Text = "・$name"; $ll.AutoSize = $true; $ll.Tag = $name; $ll.Margin = New-Object System.Windows.Forms.Padding(0, 4, 12, 4)
+            $ll.Add_LinkClicked({ param($s, $e) Open-Attachment $t ([string]$s.Tag) }.GetNewClosure())
+            $files.Controls.Add($ll)
+        }
+    }
+    $items.Add($files) | Out-Null
+
+    # 変更履歴（新しい順）
+    Add-Section '変更履歴'
+    $lv = New-Object System.Windows.Forms.ListView
+    $lv.View = 'Details'; $lv.FullRowSelect = $true; $lv.HeaderStyle = 'Nonclickable'
+    $lv.Dock = 'Top'; $lv.Height = 170
+    foreach ($c in @(@('日時', 110), @('更新者', 70), @('ステータス', 70), @('コメント', 250))) { $lv.Columns.Add($c[0], $c[1]) | Out-Null }
+    foreach ($h in (Read-History $t)) {
+        $it = New-Object System.Windows.Forms.ListViewItem(([string]$h.at).Replace('-', '/'))
+        $it.SubItems.Add([string]$h.by) | Out-Null; $it.SubItems.Add([string]$h.status) | Out-Null; $it.SubItems.Add([string]$h.comment) | Out-Null
+        $lv.Items.Add($it) | Out-Null
+    }
+    $items.Add($lv) | Out-Null
+
+    for ($i = $items.Count - 1; $i -ge 0; $i--) { $body.Controls.Add($items[$i]) }   # 上から順に並ぶように逆から足す
+
+    # 下のボタン
+    $buttons = New-Object System.Windows.Forms.FlowLayoutPanel
+    $buttons.Dock = 'Bottom'; $buttons.Height = 40; $buttons.FlowDirection = 'RightToLeft'
+    $buttons.Padding = New-Object System.Windows.Forms.Padding(0, 6, 0, 0)
+    $script:detailNext = $null
+    foreach ($b in @(@('閉じる', ''), @('進捗を記録…', 'progress'), @('編集…', 'edit'))) {
+        $btn = New-Object System.Windows.Forms.Button
+        $btn.Text = $b[0]; $btn.AutoSize = $true; $btn.MinimumSize = New-Object System.Drawing.Size(86, 28)
+        $btn.FlatStyle = 'Flat'; $btn.BackColor = $barColor; $btn.ForeColor = $textColor
+        $btn.Tag = $b[1]
+        $btn.Add_Click({ param($s, $e) $script:detailNext = [string]$s.Tag; $s.FindForm().Close() })
+        $buttons.Controls.Add($btn)
+    }
+    $dlg.Controls.Add($body)
+    $dlg.Controls.Add($buttons)
+    $dlg.CancelButton = $buttons.Controls[0]
+    $dlg.Add_Shown({ $body.AutoScrollPosition = New-Object System.Drawing.Point(0, 0); $buttons.Controls[0].Focus() | Out-Null })   # 一番上から見せる
+    Show-Modal $dlg $form | Out-Null
+    $dlg.Dispose()
+    # 閉じてから編集・進捗の画面を開く
+    switch ($script:detailNext) {
+        'edit' { Edit-Row $row }
+        'progress' { Show-ProgressDialog $row }
+    }
+}
+
 function Edit-Row($row) {
     $t = $row.Tag
     Clear-Unread $row
@@ -3373,6 +3756,7 @@ function Apply-RowScale($row) {
     $t.badge.Width = $script:badgeW
     $t.shareBadge.Width = $script:badgeW
     $t.toggle.Width = Z 22
+    $t.stateCell.Width = 2 * $script:badgeW + $t.toggle.Width + 2   # 状態の列（重要・共有・▼）
     $t.toggle.Font = $script:zToggle
     $t.toggle.Padding = New-Object System.Windows.Forms.Padding(0, [Math]::Max(0, $pad - 1), 0, 0)
     $t.cb.Width = [Math]::Max(18, (Z 20))
@@ -3415,10 +3799,11 @@ function Apply-UiScale {
     $txtSearch.Font = $script:zUi
     $lblCount.Font = $script:zUi
     $btnFilterReset.Font = $script:zUiBold; $btnFilterReset.Width = Z 46
-    foreach ($c in $cmbDone, $cmbImp, $cmbDue, $cmbShare) { $c.Font = $script:zUi; $c.ItemHeight = $script:zUi.Height + 4 }
+    foreach ($c in $cmbDone, $cmbImp, $cmbDue, $cmbShare) { $c.Font = $script:zUi; $c.Tag.Font = $script:zUi }
     $btnStatusFilter.Font = $script:zUi
     $btnAssignFilter.Font = $script:zUi
-    $fGrid.Height = 2 * ($script:zUi.Height + 12)
+    $fGrid.Height = 2 * ($script:zUi.Height + 18)   # ボタンの間に隙間
+    $listHeader.Height = $script:zTiny.Height + 12
     $filterPanel.Height = $filterPanel.Padding.Vertical + $fLine1.Height + $fGrid.Height + 4
     # 下部の入力欄
     $line1.Height = 2 * $script:zInput.Height + 12   # 2行分
@@ -3429,8 +3814,8 @@ function Apply-UiScale {
     $line2.Height = [Math]::Max((Z 32), $script:zUi.Height + 14)
     $lblDue.Font = $script:zUiBold; $lblDue.Width = Z 40
     $dtpDue.Font = $script:zUi; $dtpDue.Width = Z 132
-    $chkTime.Width = Z 24
-    $dtpTime.Font = $script:zUi; $dtpTime.Width = Z 66
+    $timeGap.Width = Z 6
+    $cmbTime.Font = $script:zUi; $cmbTime.Width = Z 70
     $lblInAssignee.Font = $script:zUiBold; $lblInAssignee.Width = Z 48
     $cmbInAssignee.Font = $script:zUi; $cmbInAssignee.Width = Z 110
     $lblInSub.Font = $script:zUiBold; $lblInSub.Width = Z 44
@@ -3731,6 +4116,7 @@ function Update-UndoButtons {
 
 # ---------- 複数選択と一括操作（Ctrl＋左クリックで選び、右クリックで一括操作） ----------
 $selectColor = New-Color 255 222 150    # Ctrl＋クリックで選んだ行の色
+$addedColor = New-Color 255 236 160     # 追加したばかりの行の色（10秒）
 $currentColor = New-Color 222 245 215   # 1回クリックした「今の行」の色（薄い緑）
 $script:currentRow = $null
 # キーボードで行を移る: 表示中の行（上から順）・行を選んで文字欄にフォーカス・上下に移動
