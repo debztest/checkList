@@ -128,7 +128,7 @@ static class Launcher
         try
         {
             string src = GetUpdateSource(baseDir);
-            if (src == null || !File.Exists(src)) return false;
+            if (src == null || !HostReachable(src) || !File.Exists(src)) return false;   // 共有フォルダに届かないときは待たずに今の版で起動
             if (string.Equals(Path.GetFullPath(src), Path.GetFullPath(exePath), StringComparison.OrdinalIgnoreCase)) return false;   // 自分が更新元
             if (File.GetLastWriteTimeUtc(src) <= File.GetLastWriteTimeUtc(exePath).AddSeconds(2)) return false;   // 新しくない
             File.Copy(src, tmp, true);   // 日時もそのままコピーされる
@@ -147,6 +147,26 @@ static class Launcher
             try { File.Delete(tmp); } catch { }
             return false;   // 書き込めない場所などは、今の版のまま使う
         }
+    }
+
+    // \\server\... のサーバーに届くか（445 番ポートに 0.8 秒以内につながるか）。届かないパスを開くと Windows が長く待つため先に調べる
+    static bool HostReachable(string path)
+    {
+        if (!path.StartsWith(@"\\")) return true;
+        string rest = path.Substring(2);
+        int i = rest.IndexOf('\\');
+        string host = i > 0 ? rest.Substring(0, i) : rest;
+        try
+        {
+            using (var c = new System.Net.Sockets.TcpClient())
+            {
+                var ar = c.BeginConnect(host, 445, null, null);
+                if (!ar.AsyncWaitHandle.WaitOne(800)) return false;
+                c.EndConnect(ar);
+                return true;
+            }
+        }
+        catch { return false; }
     }
 
     // 入れ替えた exe が無くなっていたら、.old（入れ替える前の版）を戻す

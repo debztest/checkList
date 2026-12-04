@@ -24,6 +24,7 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
 
+if (-not ('NativeDrag' -as [type])) {   # exe に入っていれば作らない（起動を速く）
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -39,9 +40,11 @@ public static class NativeDrag {
     [DllImport("user32.dll")] public static extern bool HideCaret(IntPtr hWnd);
 }
 '@
+}
 
 # 一覧の中のテキストボックス（項目の文字・詳細メモ）。マウスホイールはテキストボックスで止めず、一覧のスクロールに回す
 # （止まると、一番下まで行ったあと上にスクロールできなくなる）
+if (-not ('RowTextBox' -as [type])) {   # exe に入っていれば作らない（起動を速く）
 Add-Type -ReferencedAssemblies System.Windows.Forms -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -58,8 +61,10 @@ public class RowTextBox : TextBox {
     }
 }
 '@
+}
 
 # Ctrl＋ホイールを、付箋のどこで回しても受け取る（文字の拡大・縮小に使う）
+if (-not ('CtrlWheelFilter' -as [type])) {   # exe に入っていれば作らない（起動を速く）
 Add-Type -ReferencedAssemblies System.Windows.Forms -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -90,6 +95,7 @@ public class CtrlWheelFilter : IMessageFilter {
     }
 }
 '@
+}
 
 $utf8Bom = New-Object System.Text.UTF8Encoding($true)
 $dataDir  = Join-Path $env:APPDATA 'StickyChecklist'
@@ -183,15 +189,16 @@ $script:pendingHistory = New-Object System.Collections.ArrayList   # 書き込�
 $script:hiddenStatuses = New-Object System.Collections.Generic.List[string]   # 絞り込みで隠すステータス
 
 # ---------- 色・フォント ----------
-$noteColor  = [System.Drawing.Color]::FromArgb(255, 247, 170)
-$barColor   = [System.Drawing.Color]::FromArgb(250, 225, 100)
-$pinColor   = [System.Drawing.Color]::FromArgb(235, 195, 60)
+# 最初は標準の背景色（白）。設定を読んだあと Set-Theme で選んだ色にする（起動時のスプラッシュは設定を読む前に出るため）
+$noteColor  = [System.Drawing.Color]::FromArgb(255, 255, 255)
+$barColor   = [System.Drawing.Color]::FromArgb(232, 232, 232)
+$pinColor   = [System.Drawing.Color]::FromArgb(200, 200, 200)
 $redColor   = [System.Drawing.Color]::FromArgb(220, 40, 40)
 $shareColor = [System.Drawing.Color]::FromArgb(40, 120, 210)        # 全員に共有
 $sharePartColor = [System.Drawing.Color]::FromArgb(40, 150, 80)     # 一部の人に共有（共有先を選んだもの）
-$memoBack   = [System.Drawing.Color]::FromArgb(255, 253, 225)
+$memoBack   = [System.Drawing.Color]::FromArgb(248, 248, 248)
 $textColor  = [System.Drawing.Color]::Black                         # 文字の色
-$subColor   = [System.Drawing.Color]::FromArgb(110, 90, 30)         # 件数などの控えめな文字の色
+$subColor   = [System.Drawing.Color]::FromArgb(95, 95, 95)          # 件数などの控えめな文字の色
 $script:isDark = $false
 
 # 背景色（左下の ⚙ で選ぶ）。地・上のバー・押している印・メモ欄・文字・控えめな文字の色
@@ -294,7 +301,7 @@ function Show-Modal($dlg, $owner) {
 }
 
 # ---------- 丸バッジ（Name が imp なら「重要」赤、share なら「共有」青、sharePart なら「共有」緑。Tag が $true で塗りつぶし） ----------
-$badgePaint = {
+$badgePaint = [System.Windows.Forms.PaintEventHandler]{   # 一度だけ作って使い回す
     param($s, $e)
     $g = $e.Graphics
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
@@ -337,7 +344,7 @@ function New-Badge([string]$kind, [bool]$on) {
 }
 
 # 期日の表示（1行目に日付と残り日数、時刻があれば2行目に小さく）
-$duePaint = {
+$duePaint = [System.Windows.Forms.PaintEventHandler]{   # 一度だけ作って使い回す
     param($s, $e)
     $d = $s.Tag
     if (-not $d) { return }
@@ -371,7 +378,7 @@ function Get-UpdatedText($t) {
 }
 
 # 状態（差戻・修正）の札
-$statusPaint = {
+$statusPaint = [System.Windows.Forms.PaintEventHandler]{   # 一度だけ作って使い回す
     param($s, $e)
     $st = [string]$s.Tag
     if (-not $st -or -not $statusColors.ContainsKey($st)) { return }
@@ -545,6 +552,193 @@ $title.Add_Paint({
 })
 Update-TitleWidth
 
+# ---------- スプラッシュ（起動時と ⟳ のとき） ----------
+# 奥からハリセンボンが泳いできて（小さく薄い → 大きくはっきり、ゆらゆら）、アプリ名がオレンジ→赤のグラデーションで出てくる。
+# 2 秒ほどで消える。クリックするとすぐ消える。$onDone は消えたあとに呼ぶ
+$script:splash = $null
+$script:splashIcon = $null
+$script:splashOverlay = $null
+# -Overlay: 付箋全体にグレーの膜をかぶせて、スプラッシュが消えるまで後ろを触れないようにする（⟳ で読み直すとき）
+function Show-Splash([scriptblock]$onDone, [switch]$Overlay, [switch]$WaitMain) {
+    if ($script:splash -and -not $script:splash.IsDisposed) { $script:splash.Close() }
+    if (-not $script:splashIcon) { $script:splashIcon = Get-AppIconBitmap 256 }
+    if ($Overlay -and $form.Visible) {
+        $ov = New-Object System.Windows.Forms.Form
+        $ov.FormBorderStyle = 'None'
+        $ov.ShowInTaskbar = $false
+        $ov.StartPosition = 'Manual'
+        $ov.BackColor = [System.Drawing.Color]::FromArgb(60, 60, 60)
+        $ov.Opacity = 0.55
+        $ov.Bounds = $form.Bounds
+        $ov.TopMost = $form.TopMost
+        $ov.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
+        $ov.Show($form)   # 付箋の上に重ねる（付箋といっしょに前後する）
+        $ov.Refresh()
+        $script:splashOverlay = $ov
+    }
+    $sp = New-Object System.Windows.Forms.Form
+    $sp.FormBorderStyle = 'None'
+    $sp.ShowInTaskbar = $false
+    $sp.TopMost = $true
+    $sp.StartPosition = 'Manual'
+    $sp.BackColor = $noteColor
+    $w = Z 340; $h = Z 230
+    $sp.Size = New-Object System.Drawing.Size($w, $h)
+    # 付箋の真ん中（付箋が画面に無いときは画面の真ん中）
+    $b = $form.Bounds
+    if (-not $form.Visible) { $b = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea }   # 起動時（付箋がまだ出ていない）は画面の真ん中
+    $area = [System.Windows.Forms.Screen]::FromRectangle($b).WorkingArea
+    $cx = $b.X + [int]($b.Width / 2); $cy = $b.Y + [int]($b.Height / 2)
+    if (-not $area.Contains($cx, $cy)) { $cx = $area.X + [int]($area.Width / 2); $cy = $area.Y + [int]($area.Height / 2) }
+    $sp.Location = New-Object System.Drawing.Point(($cx - [int]($w / 2)), ($cy - [int]($h / 2)))
+    # 角を丸く
+    $path = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $r = Z 24
+    $path.AddArc(0, 0, $r, $r, 180, 90); $path.AddArc($w - $r - 1, 0, $r, $r, 270, 90)
+    $path.AddArc($w - $r - 1, $h - $r - 1, $r, $r, 0, 90); $path.AddArc(0, $h - $r - 1, $r, $r, 90, 90); $path.CloseFigure()
+    $sp.Region = New-Object System.Drawing.Region($path)
+    $sp.GetType().GetProperty('DoubleBuffered', [System.Reflection.BindingFlags]'NonPublic, Instance').SetValue($sp, $true, $null)   # ちらつかないように
+    $sp.Tag = @{ start = 0; done = $onDone; waitMain = [bool]$WaitMain; finished = $false; font = (New-Object System.Drawing.Font('Segoe UI', [single](26 * $script:zoom), [System.Drawing.FontStyle]::Bold)); sub = (New-Object System.Drawing.Font('Yu Gothic UI', [single](9 * $script:zoom))) }
+
+    $sp.Add_Paint({
+        param($s, $e)
+        $g = $e.Graphics
+        $g.SmoothingMode = 'AntiAlias'; $g.InterpolationMode = 'HighQualityBicubic'; $g.TextRenderingHint = 'AntiAliasGridFit'
+        $W = $s.ClientSize.Width; $H = $s.ClientSize.Height
+        if (-not $s.Tag.start) { $s.Tag.start = [Environment]::TickCount }   # 最初に描いたときから数える（起動が重くても最初から見えるように）
+        $t = [Environment]::TickCount - $s.Tag.start
+        # ふち
+        $pen = New-Object System.Drawing.Pen($barColor, [single](Z 3)); $g.DrawRectangle($pen, 1, 1, $W - 3, $H - 3); $pen.Dispose()
+
+        # 1) 魚: 0〜1300ms で奥から手前へ（大きさ 0.06→1、薄い→はっきり）。右上の奥から、ゆらゆら揺れながら真ん中へ
+        $p = [Math]::Min(1.0, $t / 1300.0)
+        $ease = $p * $p * (3 - 2 * $p)   # ゆっくり始まって、ゆっくり止まる
+        $full = [Math]::Min($W, $H) * 0.52
+        $size = $full * (0.06 + 0.94 * $ease)
+        $fx = $W / 2 + ($W * 0.34) * (1 - $ease) + [Math]::Sin($t / 110.0) * (Z 12) * (1 - $ease)
+        $fy = $H * 0.40 - ($H * 0.28) * (1 - $ease) + [Math]::Sin($t / 160.0) * (Z 3)
+        $angle = [Math]::Sin($t / 120.0) * 14 * (1 - $ease) + [Math]::Sin($t / 260.0) * 3
+        $alpha = [single](0.05 + 0.95 * $ease)
+        if ($script:splashIcon) {
+            $state = $g.Save()
+            $g.TranslateTransform([single]$fx, [single]$fy)
+            $g.RotateTransform([single]$angle)
+            $cm = New-Object System.Drawing.Imaging.ColorMatrix
+            $cm.Matrix33 = $alpha
+            $ia = New-Object System.Drawing.Imaging.ImageAttributes
+            $ia.SetColorMatrix($cm)
+            $dest = New-Object System.Drawing.Rectangle([int](-$size / 2), [int](-$size / 2), [int]$size, [int]$size)
+            $g.DrawImage($script:splashIcon, $dest, 0, 0, $script:splashIcon.Width, $script:splashIcon.Height, [System.Drawing.GraphicsUnit]::Pixel, $ia)
+            $ia.Dispose()
+            $g.Restore($state)
+        }
+
+        # 2) アプリ名: 1050ms から左から現れる（オレンジ→赤）。そのあと明るい筋が左から右へ流れる
+        if ($t -gt 1050) {
+            $font = $s.Tag.font
+            $tw = $g.MeasureString($appTitle, $font).Width
+            $th = $font.Height
+            $tx = [single](($W - $tw) / 2); $ty = [single]($H * 0.70 - $th / 2)
+            $reveal = [Math]::Min(1.0, ($t - 1050) / 450.0)
+            $clip = New-Object System.Drawing.RectangleF($tx, $ty, [single]($tw * $reveal + 2), [single]$th)
+            $rect = New-Object System.Drawing.RectangleF($tx, $ty, [single][Math]::Max(1, $tw), [single]$th)
+            $br = New-Object System.Drawing.Drawing2D.LinearGradientBrush($rect, $titleColorA, $titleColorB, [System.Drawing.Drawing2D.LinearGradientMode]::Horizontal)
+            $state = $g.Save()
+            $g.SetClip($clip)
+            $g.DrawString($appTitle, $font, $br, $tx, $ty)
+            # 光の筋（1550〜2150ms）
+            $sweep = ($t - 1550) / 600.0
+            if ($sweep -gt 0 -and $sweep -lt 1) {
+                $sx = $tx - $tw * 0.3 + ($tw * 1.6) * $sweep
+                $band = New-Object System.Drawing.RectangleF([single]($sx - $tw * 0.15), $ty, [single]($tw * 0.3), [single]$th)
+                $shine = New-Object System.Drawing.Drawing2D.LinearGradientBrush($band, [System.Drawing.Color]::FromArgb(0, 255, 255, 255), [System.Drawing.Color]::FromArgb(0, 255, 255, 255), [System.Drawing.Drawing2D.LinearGradientMode]::Horizontal)
+                $blend = New-Object System.Drawing.Drawing2D.ColorBlend(3)
+                $blend.Colors = @([System.Drawing.Color]::FromArgb(0, 255, 240, 200), [System.Drawing.Color]::FromArgb(170, 255, 245, 210), [System.Drawing.Color]::FromArgb(0, 255, 240, 200))
+                $blend.Positions = [single[]]@(0, 0.5, 1)
+                $shine.InterpolationColors = $blend
+                $gp = New-Object System.Drawing.Drawing2D.GraphicsPath
+                $gp.AddString($appTitle, $font.FontFamily, [int]$font.Style, [single]($g.DpiY * $font.SizeInPoints / 72), (New-Object System.Drawing.PointF($tx, $ty)), [System.Drawing.StringFormat]::GenericDefault)
+                $g.SetClip($gp, [System.Drawing.Drawing2D.CombineMode]::Intersect)
+                $g.FillRectangle($shine, $band)
+                $gp.Dispose(); $shine.Dispose()
+            }
+            $g.Restore($state)
+            $br.Dispose()
+            # ふりがな
+            if ($t -gt 1400) {
+                $a = [int](255 * [Math]::Min(1.0, ($t - 1400) / 300.0))
+                $sb = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb($a, 140, 110, 60))
+                $sf = New-Object System.Drawing.StringFormat; $sf.Alignment = 'Center'
+                $g.DrawString('ハリーマー', $s.Tag.sub, $sb, (New-Object System.Drawing.RectangleF(0, [single]($ty + $th - 2), [single]$W, [single]($s.Tag.sub.Height + 4))), $sf)
+                $sb.Dispose(); $sf.Dispose()
+            }
+        }
+    })
+
+    $timer = New-Object System.Windows.Forms.Timer
+    $timer.Interval = 15
+    $timer.Tag = $sp
+    $timer.Add_Tick({
+        param($s, $e)
+        $f = $s.Tag
+        if ($f.IsDisposed) { $s.Stop(); $s.Dispose(); return }
+        if (-not $f.Tag.start) { $f.Invalidate(); return }   # まだ一度も描いていない
+        $t = [Environment]::TickCount - $f.Tag.start
+        # 起動時は付箋の準備ができるまで最後の場面のまま待つ
+        if ($f.Tag.waitMain -and -not $script:mainShown) { if ($t -gt 2300) { $f.Tag.start = [Environment]::TickCount - 2300 }; $f.Invalidate(); return }
+        if ($t -gt 2300) { $f.Opacity = [Math]::Max(0.0, 1 - ($t - 2300) / 300.0) }   # 最後の 0.3 秒で消える
+        if ($t -gt 2600) { $s.Stop(); $s.Dispose(); $f.Close(); return }
+        $f.Invalidate()
+    })
+    $finish = {
+        param($s, $e)
+        $f = if ($s -is [System.Windows.Forms.Form]) { $s } else { $s.FindForm() }
+        if ($f.Tag.finished) { return }
+        $f.Tag.finished = $true
+        try { $f.Tag.font.Dispose(); $f.Tag.sub.Dispose() } catch { }
+        if ($script:splashOverlay -and -not $script:splashOverlay.IsDisposed) { $script:splashOverlay.Close(); $script:splashOverlay.Dispose() }   # グレーの膜も消す
+        $script:splashOverlay = $null
+        $form.Activate()
+        if ($f.Tag.done) { try { & $f.Tag.done } catch { } }
+    }
+    $sp.Add_FormClosed($finish)
+    $sp.Add_Click({ param($s, $e) $s.Close() })   # クリックですぐ閉じる
+    $script:splash = $sp
+    $sp.Show()
+    $timer.Start()
+}
+
+# 起動時: 付箋は見えないようにしておき、スプラッシュが終わったら少しずつ出す
+function Show-MainAfterSplash {
+    $form.Activate()
+    $txtInput.Focus() | Out-Null
+    $fade = New-Object System.Windows.Forms.Timer
+    $fade.Interval = 15
+    $fade.Add_Tick({
+        param($s, $e)
+        $form.Opacity = [Math]::Min(1.0, $form.Opacity + 0.12)
+        if ($form.Opacity -ge 1.0) { $s.Stop(); $s.Dispose() }
+    })
+    $fade.Start()
+}
+
+# スプラッシュが出ているあいだ、読み込みの途中でも動かす（起動時）
+$script:lastSplashStep = 0
+function Step-Splash {
+    $now = [Environment]::TickCount
+    if ($now - $script:lastSplashStep -lt 30) { return }   # 30ms に 1 回だけ（毎回だと読み込みが遅くなる）
+    $script:lastSplashStep = $now
+    if ($script:splash -and -not $script:splash.IsDisposed -and $script:splash.Visible -and -not $script:mainShown) { [System.Windows.Forms.Application]::DoEvents() }
+}
+
+# 起動したらすぐスプラッシュを出す（読み込みのあいだも泳がせる。付箋の準備ができたら消えて付箋が出る）
+$script:mainShown = $false
+$script:splashFinished = $false
+try {
+    Show-Splash { $script:splashFinished = $true; if ($script:mainShown) { Show-MainAfterSplash } } -WaitMain
+    $script:splash.Refresh()
+} catch { $script:splashFinished = $true }
+
 # 件数表示「全○件（未○件：済○件）」
 $lblTotals = New-Object System.Windows.Forms.Label
 $lblTotals.Dock = 'Fill'
@@ -653,6 +847,7 @@ foreach ($c in $bar, $title, $lblTotals, $updPanel, $lblUpdMsg) { $c.ContextMenu
 
 # ---------- 角の丸い部品 ----------
 # RoundBox: 入力欄を包む角の丸い枠（LINE 風。入力中はふちが緑）。RoundButton: 角の丸いボタン（絞り込み・共有/個人）
+if (-not ('RoundShape' -as [type])) {   # exe に入っていれば作らない（起動を速く）
 Add-Type -ReferencedAssemblies System.Windows.Forms, System.Drawing -TypeDefinition @'
 using System;
 using System.Drawing;
@@ -779,6 +974,7 @@ public class RoundButton : Control {
     }
 }
 '@
+}
 
 # ---------- リスト ----------
 $flow = New-Object System.Windows.Forms.FlowLayoutPanel
@@ -1224,13 +1420,15 @@ $addHost.Controls.Add($btnAddShared)
 # ボタンの色: 共有は全員なら青・共有先を選んだら緑、個人は付箋の色。Enter で使うほうは説明に出す
 function Update-AddButtons {
     if (-not $btnAddShared) { return }
-    $btnAddShared.Enabled = $sharingOn
-    $btnAddShared.BackColor = if (-not $sharingOn) { [System.Drawing.Color]::Gainsboro } elseif ($scopeInput.Tag.Count -gt 0) { $sharePartColor } else { $shareColor }
+    $canShare = $sharingOn -and [NetWatch]::IsOnline($sharedFile)   # 共有フォルダにつながっているときだけ
+    $btnAddShared.Enabled = $canShare
+    if (-not $canShare -and $script:addShared) { $script:addShared = $false }   # Enter は個人で
+    $btnAddShared.BackColor = if (-not $canShare) { [System.Drawing.Color]::Gainsboro } elseif ($scopeInput.Tag.Count -gt 0) { $sharePartColor } else { $shareColor }
     $btnAddShared.ForeColor = [System.Drawing.Color]::White
     $btnAddPersonal.BackColor = $barColor
     $btnAddPersonal.ForeColor = $textColor
     $enter = '（Enter でもこちらで追加）'
-    $tip.SetToolTip($btnAddShared, $(if ($sharingOn) { "共有して追加（共有先: $(Get-ScopeText $scopeInput.Tag)）$(if ($script:addShared) { $enter })" } else { '設定ファイル（StickyChecklist.ini）の SharedFile を指定すると共有できます' }))
+    $tip.SetToolTip($btnAddShared, $(if ($sharingOn -and -not $canShare) { '共有フォルダにつながっていないので、今は共有できません（個人で追加してください）' } elseif ($sharingOn) { "共有して追加（共有先: $(Get-ScopeText $scopeInput.Tag)）$(if ($script:addShared) { $enter })" } else { '設定ファイル（StickyChecklist.ini）の SharedFile を指定すると共有できます' }))
     $tip.SetToolTip($btnAddPersonal, "自分用に追加（他の人には見えません）$(if (-not $script:addShared) { $enter })")
 }
 
@@ -1599,6 +1797,7 @@ $sortMenu.Add_Opening({
 # ---------- ファイルの読み書き ----------
 # 文字列は1行に収めて保存する（改行→\n、タブ→\t、\→\\）
 # 項目が100件を超えると PowerShell で1文字ずつ変換するのに数秒かかるので、変換は C# で行う
+if (-not ('ItemCodec' -as [type])) {   # exe に入っていれば作らない（起動を速く）
 Add-Type -TypeDefinition @'
 using System;
 using System.Collections;
@@ -1656,6 +1855,101 @@ public static class ItemCodec {
     }
 }
 '@
+}
+# 共有フォルダの見張り（別のスレッドで動かし、画面を止めない）:
+#  ・共有フォルダのサーバーに届くか（445 番ポートにつながるか。届かないときに Windows の長い待ちに入らないように）
+#  ・共有ファイルなどの更新日時（変わったときだけ読み直す）
+#  ・「入力中」のファイルの中身（1 秒ごと）
+if (-not ('NetWatch' -as [type])) {
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+public static class NetWatch {
+    static readonly object gate = new object();
+    static Timer timer;
+    static string host;                      // 共有フォルダのサーバー名（\\server\... の server）。ローカルなら null
+    static volatile bool up = true;
+    static string typingDir;
+    static string[] paths = new string[0];
+    static Dictionary<string, DateTime> stamps = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+    static volatile string[] typing = new string[0];
+    static int typingVersion, busy;
+    public static string HostOf(string path) {
+        if (string.IsNullOrEmpty(path) || !path.StartsWith(@"\\")) return null;
+        string rest = path.Substring(2); int i = rest.IndexOf('\\');
+        return i > 0 ? rest.Substring(0, i) : rest;
+    }
+    public static bool Probe(string h, int ms) {
+        if (h == null) return true;
+        try {
+            using (var c = new TcpClient()) {
+                var ar = c.BeginConnect(h, 445, null, null);
+                if (!ar.AsyncWaitHandle.WaitOne(ms)) return false;
+                c.EndConnect(ar); return true;
+            }
+        } catch { return false; }
+    }
+    public static void Start(string sharedFile, string typingFolder, string[] watchPaths) {
+        host = HostOf(sharedFile);
+        typingDir = typingFolder;
+        paths = watchPaths ?? new string[0];
+        up = Probe(host, 800);   // 最初だけは待つ（0.8 秒まで）
+        Tick(null);
+        timer = new Timer(Tick, null, 1000, 1000);
+    }
+    public static bool IsUp { get { return up; } }
+    // このパスに今アクセスしてよいか（共有フォルダのサーバーに届かないときは false）
+    public static bool IsOnline(string path) {
+        string h = HostOf(path);
+        if (h == null || host == null) return true;
+        return up || !string.Equals(h, host, StringComparison.OrdinalIgnoreCase);
+    }
+    public static bool TryGetStamp(string path, out DateTime t) { lock (gate) return stamps.TryGetValue(path ?? "", out t); }
+    public static void SetStamp(string path, DateTime t) { lock (gate) { var d = new Dictionary<string, DateTime>(stamps, StringComparer.OrdinalIgnoreCase); d[path] = t; stamps = d; } }
+    public static string[] Typing { get { return typing; } }
+    public static int TypingVersion { get { return typingVersion; } }
+    static void Tick(object o) {
+        if (Interlocked.Exchange(ref busy, 1) == 1) return;
+        try {
+            if (host != null) up = Probe(host, 1000);
+            if (!up) return;
+            var d = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+            foreach (string p in paths) {
+                if (string.IsNullOrEmpty(p)) continue;
+                try { d[p] = File.Exists(p) ? File.GetLastWriteTimeUtc(p) : DateTime.MinValue; } catch { d[p] = DateTime.MinValue; }
+            }
+            lock (gate) stamps = d;
+            if (!string.IsNullOrEmpty(typingDir)) {
+                var list = new List<string>();
+                try {
+                    if (Directory.Exists(typingDir)) {
+                        foreach (string f in Directory.GetFiles(typingDir, "*.txt")) {
+                            try {
+                                using (var fs = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                                using (var sr = new StreamReader(fs, Encoding.UTF8, true)) list.Add(sr.ReadToEnd());
+                            } catch { }
+                        }
+                    }
+                } catch { }
+                string[] now = list.ToArray(); Array.Sort(now, StringComparer.Ordinal);
+                string[] old = typing;
+                bool same = now.Length == old.Length;
+                for (int i = 0; same && i < now.Length; i++) same = now[i] == old[i];
+                if (!same) { typing = now; Interlocked.Increment(ref typingVersion); }
+            }
+        } catch { }
+        finally { busy = 0; }
+    }
+}
+'@
+}
+# 見張りを始める（共有ファイル・自分用ファイルの更新日時と「入力中」のフォルダ）
+$typingDir = if ($sharingOn) { Join-Path (Split-Path $sharedFile -Parent) 'typing' } else { '' }
+[NetWatch]::Start([string]$sharedFile, [string]$typingDir, [string[]]@($sharedFile, $personalFile))
 function ConvertTo-Field([string]$s) { return [ItemCodec]::Enc($s) }
 function ConvertFrom-Field([string]$s) { return [ItemCodec]::Dec($s) }
 
@@ -1706,6 +2000,7 @@ function ConvertTo-ItemText($records) {
 
 # ファイルを他の人・他の端末と取り合わないように開く（使用中なら少し待つ）。開けなければ $null
 function Open-Locked([string]$path, [System.IO.FileMode]$mode, [System.IO.FileAccess]$access, [System.IO.FileShare]$share, [int]$tries = 30) {
+    if (-not [NetWatch]::IsOnline($path)) { return $null }   # 共有フォルダに届かない
     for ($i = 0; $i -lt $tries; $i++) {
         try { return [System.IO.File]::Open($path, $mode, $access, $share) }
         catch [System.IO.IOException] { Start-Sleep -Milliseconds 100 }   # 他の人が書き込み中
@@ -1713,9 +2008,15 @@ function Open-Locked([string]$path, [System.IO.FileMode]$mode, [System.IO.FileAc
     return $null
 }
 
-function Get-Stamp([string]$path) {
-    try { if (Test-Path -LiteralPath $path) { return [System.IO.File]::GetLastWriteTimeUtc($path) } } catch { }
-    return [datetime]::MinValue
+# 更新日時。見張りが調べた値があればそれ（画面で待たない）。-Fresh はその場で調べて見張りの値も直す（書いた直後など）
+function Get-Stamp([string]$path, [switch]$Fresh) {
+    $t = [datetime]::MinValue
+    if (-not $Fresh -and [NetWatch]::TryGetStamp($path, [ref]$t)) { return $t }
+    if (-not [NetWatch]::IsOnline($path)) { return [datetime]::MinValue }
+    $t = [datetime]::MinValue
+    try { if ([System.IO.File]::Exists($path)) { $t = [System.IO.File]::GetLastWriteTimeUtc($path) } } catch { }
+    [NetWatch]::SetStamp($path, $t)
+    return $t
 }
 
 # 共有フォルダに入れない理由（読めなかったときの表示用）
@@ -1725,6 +2026,7 @@ $script:storeLoaded = @{}   # 一度でも読めたファイル
 # チェックリストのファイルを読む。失敗したら $null
 function Read-ItemFile([string]$path) {
     $script:readProblem = ''
+    if (-not [NetWatch]::IsOnline($path)) { $script:readProblem = 'folder'; return $null }   # 共有フォルダに届かない（待たない）
     if (-not (Test-Path -LiteralPath $path)) {
         # フォルダごと見えない（ネットワークが切れた・アクセスを拒否された）ときや、読めていたファイルが見えなくなったときは、
         # 「空になった」と思って全部消さないように、読めなかった扱いにする
@@ -1745,7 +2047,7 @@ function Read-ItemFile([string]$path) {
         $text = $sr.ReadToEnd()
     } catch { $script:readProblem = 'denied'; return $null }
     finally { $fs.Dispose() }
-    $script:stamps[$path] = Get-Stamp $path
+    $script:stamps[$path] = Get-Stamp $path -Fresh
     return ,(ConvertFrom-ItemText $text)
 }
 
@@ -1768,7 +2070,7 @@ function Update-ItemFile([string]$path, [scriptblock]$mutate, $arg) {
         $fs.Write($body, 0, $body.Length)
         $fs.Flush()
     } finally { $fs.Dispose() }
-    $script:stamps[$path] = Get-Stamp $path
+    $script:stamps[$path] = Get-Stamp $path -Fresh
 }
 
 function Remove-FromItemFile([string]$path, [string]$id) {
@@ -2050,9 +2352,17 @@ function Update-Row($row) {
 
     # 他の人が更新した項目は色を付ける（触ると消える）
     $hl = $t.highlightUntil -and (Get-Date) -lt $t.highlightUntil   # 追加したばかり（10秒）
-    $row.BackColor = if ($t.selected) { $selectColor } elseif ($t.current) { $currentColor } elseif ($hl) { $addedColor } else { [System.Drawing.Color]::Transparent }   # 選択中 > 今の行（他の人の更新は背景色ではなく「更新」「New」の札で出す）
-    $t.label.BackColor = if ($t.selected) { $selectColor } elseif ($t.current) { $currentColor } elseif ($hl) { $addedColor } else { $noteColor }
-    if ($hl -and -not $t.selected -and -not $t.current) { $t.label.ForeColor = [System.Drawing.Color]::Black }   # テキストボックスは透明にできないので同じ色に
+    $ed = [bool]$t.editingBy   # 他の人が編集中
+    $row.BackColor = if ($t.selected) { $selectColor } elseif ($t.current) { $currentColor } elseif ($ed) { $editingColor } elseif ($hl) { $addedColor } else { [System.Drawing.Color]::Transparent }
+    if ($ed) {
+        $t.editLbl.Text = "$($t.editingBy)が編集中…"
+        $t.editLbl.Font = $script:zTiny
+        $t.editLbl.Width = [System.Windows.Forms.TextRenderer]::MeasureText($t.editLbl.Text, $script:zTiny).Width + 6
+        $t.editLbl.Visible = $true
+        $tip.SetToolTip($t.editLbl, "$($t.editingBy)さんがこの項目を編集しています")
+    } elseif ($t.editLbl.Visible) { $t.editLbl.Visible = $false }   # 選択中 > 今の行（他の人の更新は背景色ではなく「更新」「New」の札で出す）
+    $t.label.BackColor = if ($t.selected) { $selectColor } elseif ($t.current) { $currentColor } elseif ($ed) { $editingColor } elseif ($hl) { $addedColor } else { $noteColor }
+    if (($hl -or $ed) -and -not $t.selected -and -not $t.current) { $t.label.ForeColor = [System.Drawing.Color]::Black }   # テキストボックスは透明にできないので同じ色に
 
     if ($t.shared) {
         $shareTip = "共有: $(Get-ScopeLabel $t)`n記載者: $($t.owner)"
@@ -2098,8 +2408,16 @@ function Get-LineHeight($f) {
 }
 
 # 内容が全部見えるように、折り返した行数に合わせて行の高さを変える（メモを開いていればその分も）
-function Update-RowHeight($row) {
+$idleHeights = New-Object System.Windows.Forms.Timer
+$idleHeights.Interval = 120
+$idleHeights.Add_Tick({
+    foreach ($r in $flow.Controls) { if ($r.Tag.heightDirty) { Update-RowHeight $r -Force; return } }   # 1 回に 1 行だけ
+    $idleHeights.Stop()   # 全部測り終えた
+})
+function Update-RowHeight($row, [switch]$Force) {
     $t = $row.Tag
+    if ($script:deferHeights -or (-not $t.shown -and -not $Force)) { $t.heightDirty = $true; return }   # 見えていない行はあとで（絞り込みで出たときに測る）
+    $t.heightDirty = $false
     $memoH = 0
     if ($t.memoHost.Visible) {
         $left = $t.num.Width + $t.stateCell.Width + 2   # □の位置にそろえる
@@ -2209,7 +2527,8 @@ function Read-NumbersText([string]$text) {
 }
 # 番号のない項目に、続きの番号を付けて保存する（古いもの＝記載日の早いものから）
 function Add-Numbers {
-    $missing = @($flow.Controls | Where-Object { $_.Tag.id -and -not $script:numbers.ContainsKey($_.Tag.id) })
+    $missing = New-Object System.Collections.ArrayList
+    foreach ($r in $flow.Controls) { if ($r.Tag.id -and -not $script:numbers.ContainsKey($r.Tag.id)) { $missing.Add($r) | Out-Null } }
     if (-not $missing.Count -or [datetime]::Now -lt $script:numbersRetryAt) { return }
     $path = Get-NumbersPath
     try {
@@ -2327,7 +2646,7 @@ function Apply-Filter {
         $r.Visible = $match
         $r.Tag.shown = $match
         Update-HitTag $r
-        if ($match) { $shown++ }
+        if ($match) { $shown++; if ($r.Tag.heightDirty -and -not $script:deferHeights) { Update-RowHeight $r } }   # 見えるようになった行の高さを測る
     }
     $flow.ResumeLayout()
 
@@ -2348,23 +2667,27 @@ function Apply-Filter {
 
 # バーの件数（絞り込みに関係なく全体の数）と共有の状態
 function Update-Totals {
+    # 1 回のループでまとめて数える（行が多いと、条件ごとに数え直すのが遅いため）
     $total = $flow.Controls.Count
-    $doneCount = @($flow.Controls | Where-Object { $_.Tag.cb.Checked }).Count
-    $sharedCnt = @($flow.Controls | Where-Object { $_.Tag.shared }).Count
-    $mineCnt = @($flow.Controls | Where-Object { $_.Tag.assignee -eq $script:me -or $_.Tag.subAssignee -eq $script:me }).Count
+    $doneCount = 0; $sharedCnt = 0; $mineCnt = 0; $selCount = 0; $unread = 0
+    foreach ($r in $flow.Controls) {
+        $t = $r.Tag
+        if ($t.cb.Checked) { $doneCount++ }
+        if ($t.shared) { $sharedCnt++ }
+        if ($t.assignee -eq $script:me -or $t.subAssignee -eq $script:me) { $mineCnt++ }
+        if ($t.selected) { $selCount++ }
+        if ($t.unread) { $unread++ }
+    }
     $text = "全${total}件（未$($total - $doneCount)：済${doneCount}）｜個別$($total - $sharedCnt) 共有${sharedCnt} 担当${mineCnt}"
     $breakdown = "`n内訳: 個別（自分用）$($total - $sharedCnt)件・共有${sharedCnt}件`n自分が担当（サブ含む）: ${mineCnt}件"
     $tipText = $text + $breakdown + "`n自分用ファイル: $personalFile"
     if ($sharingOn) {
-        $sharedCount = @($flow.Controls | Where-Object { $_.Tag.shared }).Count
-        $tipText += "`n共有 ${sharedCount}件（$script:me として参加中）`n共有ファイル: $sharedFile"
+        $tipText += "`n共有 ${sharedCnt}件（$script:me として参加中）`n共有ファイル: $sharedFile"
     }
-    $selCount = @($flow.Controls | Where-Object { $_.Tag.selected }).Count
     if ($selCount -gt 0) {
         $text = "選択$selCount  " + $text
         $tipText += "`n選択中 ${selCount}件（右クリックでまとめて変更、普通のクリックで解除）"
     }
-    $unread = @($flow.Controls | Where-Object { $_.Tag.unread }).Count
     if ($unread -gt 0) {
         $text = "●更新$unread  " + $text
         $tipText += "`n● 他の人が更新した項目が ${unread}件あります（色の付いた行）"
@@ -2536,6 +2859,31 @@ function Test-BlankText($tb, [System.Drawing.Point]$pt) {
     return ($pt.X -gt $pos.X + $w + 2 -or $pt.Y -gt $pos.Y + $tb.Font.Height + 1)
 }
 
+# 行の部品に付ける処理（一度だけ作る）
+$script:rowDragEnter = [System.Windows.Forms.DragEventHandler]{
+    param($s, $e)
+    if ($e.Data.GetDataPresent([System.Windows.Forms.DataFormats]::FileDrop)) { $e.Effect = [System.Windows.Forms.DragDropEffects]::Copy }
+}
+$script:rowDragDrop = [System.Windows.Forms.DragEventHandler]{
+    param($s, $e)
+    $r = Get-RowOf $s
+    $files = [string[]]$e.Data.GetData([System.Windows.Forms.DataFormats]::FileDrop)
+    if ($r -and $files) { Add-Attachments $r $files }
+}
+$script:rowMouseDown = [System.Windows.Forms.MouseEventHandler]{
+    param($s, $e)
+    $r = Get-RowOf $s
+    Clear-Unread $r
+    if ($e.Button -ne [System.Windows.Forms.MouseButtons]::Left) { return }
+    $mods = [System.Windows.Forms.Control]::ModifierKeys
+    $ctrl = ($mods -band [System.Windows.Forms.Keys]::Control) -ne 0
+    $shift = ($mods -band [System.Windows.Forms.Keys]::Shift) -ne 0
+    if ($shift) { Select-Range $r $ctrl }                                        # Shift＋クリック: 起点からここまでまとめて選ぶ（Ctrl も押していれば足す）
+    elseif ($ctrl) { Switch-Select $r; $script:anchorRow = $r }                 # Ctrl＋クリックで選ぶ/外す
+    else { Clear-Selection; Set-CurrentRow $r; $script:anchorRow = $r }         # 普通のクリック: 選択を解除して、その行を「今の行」（薄い緑）に
+}
+$script:rowBlankMouseUp = [System.Windows.Forms.MouseEventHandler]{ param($s, $e) Test-RowDoubleClick $s $e | Out-Null }
+
 function New-Row {
     $row = New-Object System.Windows.Forms.Panel
     $row.Height = 28
@@ -2636,6 +2984,16 @@ function New-Row {
     $labelHost.Padding = New-Object System.Windows.Forms.Padding(0, 6, 0, 0)
     $labelHost.ContextMenuStrip = $menu
     $labelHost.Controls.Add($label)
+    # 他の人がこの項目を編集中のとき、タイトルの右上に小さく「〇〇が編集中…」
+    $editLbl = New-Object System.Windows.Forms.Label
+    $editLbl.Dock = 'Right'
+    $editLbl.AutoSize = $false
+    $editLbl.TextAlign = 'TopRight'
+    $editLbl.ForeColor = [System.Drawing.Color]::FromArgb(30, 90, 190)
+    $editLbl.UseMnemonic = $false
+    $editLbl.Visible = $false
+    $editLbl.ContextMenuStrip = $menu
+    $labelHost.Controls.Add($editLbl)
 
     # 添付の数（📎2）。押すと開く（1件ならそのファイル、複数ならフォルダ）
     # 他の人が追加・更新した行に数秒だけ出す「New」「更新」の札（□の右）
@@ -2712,35 +3070,6 @@ function New-Row {
     $statusBox.ContextMenuStrip = $menu
     $statusBox.Add_Paint($statusPaint)
     $statusBox.Add_Click({ param($s, $e) Show-ProgressDialog $s.Parent })
-
-    $del = New-Object System.Windows.Forms.Button
-    $del.Text = '×'
-    $del.Dock = 'Right'
-    $del.Width = 26
-    $del.TextAlign = 'TopCenter'
-    $del.Padding = New-Object System.Windows.Forms.Padding(0, 3, 0, 0)
-    $del.FlatStyle = 'Flat'
-    $del.FlatAppearance.BorderSize = 0
-    $del.ForeColor = [System.Drawing.Color]::DimGray
-    $del.Cursor = 'Hand'
-    $del.TabStop = $false
-    $tip.SetToolTip($del, '削除')
-    $del.Add_Click({ param($s, $e) Remove-Row $s.Parent })
-
-    $edit = New-Object System.Windows.Forms.Button
-    $edit.Text = '✎'
-    $edit.Font = New-Object System.Drawing.Font('Segoe UI Symbol', 10)
-    $edit.Dock = 'Right'
-    $edit.Width = 24
-    $edit.TextAlign = 'TopCenter'
-    $edit.Padding = New-Object System.Windows.Forms.Padding(0, 1, 0, 0)
-    $edit.FlatStyle = 'Flat'
-    $edit.FlatAppearance.BorderSize = 0
-    $edit.ForeColor = [System.Drawing.Color]::DimGray
-    $edit.Cursor = 'Hand'
-    $edit.TabStop = $false
-    $tip.SetToolTip($edit, '編集（案件・内容・期日・ステータス・重要・共有・詳細メモ・添付）')
-    $edit.Add_Click({ param($s, $e) Edit-Row $s.Parent })
 
     $badge = New-Badge 'imp' $true
     $badge.Dock = 'Left'
@@ -2834,42 +3163,23 @@ function New-Row {
     $row.Controls.Add($num)
     $row.Controls.Add($memoHost)
     $row.Tag = [pscustomobject]@{
-        cb = $cb; label = $label; labelHost = $labelHost; flashLbl = $flashLbl; hitLbl = $hitLbl; hitWhere = @(); roleLbl = $roleLbl; edit = $edit; del = $del; clip = $clip; dueBox = $dueBox; statusBox = $statusBox; badge = $badge; shareBadge = $shareBadge
+        cb = $cb; label = $label; labelHost = $labelHost; editLbl = $editLbl; editingBy = ''; flashLbl = $flashLbl; hitLbl = $hitLbl; hitWhere = @(); roleLbl = $roleLbl; edit = $null; del = $null; clip = $clip; dueBox = $dueBox; statusBox = $statusBox; badge = $badge; shareBadge = $shareBadge
         toggle = $toggle; stateCell = $stateCell; memoHost = $memoHost; memo = $memo; memoInfo = $memoInfo; num = $num
         id = ''; key = ''; text = ''; important = $false; due = $null; time = ''; dueAt = $null; status = '未着手'; note = ''; files = @(); createdAt = ''; assignee = ''; subAssignee = ''
         shared = $false; owner = ''; scope = @(); updatedAt = ''; updatedBy = ''
-        seq = (++$script:seq); shown = $true; dirty = $false; unread = $false; lastClick = 0; lastBlankClick = 0; selected = $false; current = $false; flashUntil = $null; highlightUntil = $null
+        seq = (++$script:seq); fileLine = ''; heightDirty = $false; shown = $true; dirty = $false; unread = $false; lastClick = 0; lastBlankClick = 0; selected = $false; current = $false; flashUntil = $null; highlightUntil = $null
     }
 
-    # ファイルを行にドラッグ＆ドロップすると添付
+    # ファイルを行にドラッグ＆ドロップすると添付。クリックで行を選ぶ（処理は一度だけ作ったものを使い回す。行ごとに作ると遅いため）
     foreach ($c in @($row) + @($row.Controls | Where-Object { $_ -ne $memoHost }) + @($label, $badge, $shareBadge)) {
         $c.AllowDrop = $true
-        $c.Add_DragEnter({
-            param($s, $e)
-            if ($e.Data.GetDataPresent([System.Windows.Forms.DataFormats]::FileDrop)) { $e.Effect = [System.Windows.Forms.DragDropEffects]::Copy }
-        })
-        $c.Add_DragDrop({
-            param($s, $e)
-            $r = Get-RowOf $s
-            $files = [string[]]$e.Data.GetData([System.Windows.Forms.DataFormats]::FileDrop)
-            if ($r -and $files) { Add-Attachments $r $files }
-        })
-        $c.Add_MouseDown({
-            param($s, $e)
-            $r = Get-RowOf $s
-            Clear-Unread $r
-            if ($e.Button -ne [System.Windows.Forms.MouseButtons]::Left) { return }
-            $mods = [System.Windows.Forms.Control]::ModifierKeys
-            $ctrl = ($mods -band [System.Windows.Forms.Keys]::Control) -ne 0
-            $shift = ($mods -band [System.Windows.Forms.Keys]::Shift) -ne 0
-            if ($shift) { Select-Range $r $ctrl }                                        # Shift＋クリック: 起点からここまでまとめて選ぶ（Ctrl も押していれば足す）
-            elseif ($ctrl) { Switch-Select $r; $script:anchorRow = $r }                 # Ctrl＋クリックで選ぶ/外す
-            else { Clear-Selection; Set-CurrentRow $r; $script:anchorRow = $r }         # 普通のクリック: 選択を解除して、その行を「今の行」（薄い緑）に
-        })
+        $c.Add_DragEnter($script:rowDragEnter)
+        $c.Add_DragDrop($script:rowDragDrop)
+        $c.Add_MouseDown($script:rowMouseDown)
     }
     # 文字以外のところ（余白・番号・札・担当・期日など）のダブルクリックでチェック。ボタン類と □（独自に処理）は除く
     foreach ($c in @($row, $labelHost, $flashLbl, $roleLbl, $dueBox, $badge, $shareBadge, $stateCell, $num)) {
-        $c.Add_MouseUp({ param($s, $e) Test-RowDoubleClick $s $e | Out-Null })
+        $c.Add_MouseUp($script:rowBlankMouseUp)
     }
     Apply-RowScale $row   # アイコン・余白を今の倍率に
     $flow.Controls.Add($row)
@@ -2891,7 +3201,7 @@ function Find-Row([string]$id) {
 function Add-FromInput([bool]$shared) {
     $text = ($txtInput.Text -replace "[\t\r\n]+", ' ').Trim()   # 貼り付けた改行は空白に
     $key = ($txtKey.Text -replace "[\t\r\n]+", ' ').Trim()
-    $shared = $sharingOn -and $shared
+    $shared = $sharingOn -and $shared -and [NetWatch]::IsOnline($sharedFile)   # つながっていないときは個人で
     if ($script:addShared -ne $shared) { $script:addShared = $shared; Update-AddButtons }
     if ($text -ne '') {
         $tm = Get-InputTime
@@ -3003,7 +3313,7 @@ function Sync-Stores {
                     if (-not $found) { $list.Add($rec) | Out-Null }
                 }
             } $recs
-            foreach ($r in $dirty) { $r.Tag.dirty = $false }
+            for ($i = 0; $i -lt $dirty.Count; $i++) { $dirty[$i].Tag.dirty = $false; $dirty[$i].Tag.fileLine = ConvertTo-ItemLine $recs[$i] }   # 書いた内容を覚えておく（読み直しの比較用）
         } catch {
             $errors += "$(if ($shared) { '共有' } else { '自分用' })ファイルに保存できませんでした: $($_.Exception.Message)"
         }
@@ -3041,6 +3351,8 @@ function Update-FromStore([bool]$shared, [switch]$Force, [switch]$Initial) {
 
     $changed = $false
     $seen = @{}
+    $rowById = @{}   # id → 行（行を探すたびに全部の行を見ないように）
+    foreach ($r in $flow.Controls) { $rowById[$r.Tag.id] = $r }
     foreach ($rec in $records) {
         if ($shared) {
             foreach ($n in @($rec.owner) + (ConvertTo-Scope $rec.scope)) {
@@ -3049,6 +3361,7 @@ function Update-FromStore([bool]$shared, [switch]$Force, [switch]$Initial) {
             if (-not (Test-Visible $rec)) { continue }
         }
         $seen[$rec.id] = $true
+        if ($Initial) { Step-Splash }   # 起動時はスプラッシュを動かしながら読む
         # チェック済みなのに完了になっていない項目（前の版で付けたもの）は完了にして書き戻す。更新者・日時は変えない
         $fixDone = ($rec.done -eq '1' -and $rec.status -ne '完了')
         if ($fixDone) { $rec.status = '完了' }
@@ -3057,19 +3370,25 @@ function Update-FromStore([bool]$shared, [switch]$Force, [switch]$Initial) {
             $creator = Get-DefaultAssignee $rec.owner $shared
             if ($creator) { $rec.assignee = $creator; $fixDone = $true }
         }
-        $row = Find-Row $rec.id
+        $row = $rowById[$rec.id]
         $byOther = (-not $first) -and $rec.updatedBy -and $rec.updatedBy -ne $script:me
+        $line = ConvertTo-ItemLine $rec
         if ($row) {
             if ($row.Tag.dirty -or $row.Tag.shared -ne $shared) { continue }   # 自分の未保存の変更を優先
-            if ((ConvertTo-ItemLine (ConvertTo-Record $row)) -ne (ConvertTo-ItemLine $rec)) {
+            # 前に読んだ（書いた）ときの 1 行と比べる（行から作り直して比べると遅いため）
+            $prev = [string]$row.Tag.fileLine
+            if (-not $prev) { $prev = ConvertTo-ItemLine (ConvertTo-Record $row) }
+            if ($prev -ne $line) {
                 $before = ConvertTo-Record $row
                 Set-RowFromRecord $row $rec $shared
+                $row.Tag.fileLine = $line
                 if ($byOther) { Set-Flash $row '更新'; Add-RecentEditor $rec.updatedBy }
                 if ($byOther -and $shared) { Push-OtherUndo $row $before $rec }
                 $changed = $true
             }
         } else {
             $row = Add-RowFromRecord $rec $shared
+            $row.Tag.fileLine = $line
             if ($byOther) { Set-Flash $row 'New'; Add-RecentEditor $rec.updatedBy }
             if ($byOther -and $shared) { Push-OtherUndo $row $null $rec }
             $changed = $true
@@ -3077,7 +3396,9 @@ function Update-FromStore([bool]$shared, [switch]$Force, [switch]$Initial) {
         if ($fixDone) { $row.Tag.dirty = $true }   # 次の保存で書き戻す
     }
     # ファイルから消えた（または共有範囲から外れた）項目を消す
-    foreach ($r in @($flow.Controls | Where-Object { $_.Tag.shared -eq $shared -and -not $_.Tag.dirty -and -not $seen.ContainsKey($_.Tag.id) })) {
+    $gone = New-Object System.Collections.ArrayList
+    foreach ($r in $flow.Controls) { if ($r.Tag.shared -eq $shared -and -not $r.Tag.dirty -and -not $seen.ContainsKey($r.Tag.id)) { $gone.Add($r) | Out-Null } }
+    foreach ($r in $gone) {
         if ($shared -and -not $first) { Push-OtherUndo $r (ConvertTo-Record $r) $null }   # 誰が消したかは分からない
         $flow.Controls.Remove($r)
         $r.Dispose()
@@ -3247,8 +3568,10 @@ function Show-ProgressDialog($row, $owner = $form) {
     & $fill
     $tbComment.Add_TextChanged({ Send-TypingForRow $row })   # 共有の項目なら「入力中…」
     $dlg.Add_Shown({ $tbComment.Focus() | Out-Null })
+    $startedNotice = -not $script:editingRow   # 編集画面から開いたときは、編集画面の知らせをそのまま使う
+    if ($startedNotice) { Start-EditNotice $row }
     Show-Modal $dlg $owner | Out-Null
-    Clear-MyTyping
+    if ($startedNotice) { Stop-EditNotice } else { Clear-MyTyping; if ($script:editingRow) { Send-TypingForRow $script:editingRow -Force } }
     $dlg.Dispose()
 }
 
@@ -3672,8 +3995,9 @@ function Show-DetailDialog($row) {
 function Edit-Row($row) {
     $t = $row.Tag
     Clear-Unread $row
+    Start-EditNotice $row   # 開いている間「〇〇が編集中…」を知らせる
     $r = Show-EditDialog $row
-    Clear-MyTyping
+    Stop-EditNotice
     if (-not $r.ok -or $r.text -eq '') { return }
     $undoBefore = ConvertTo-Record $row
     $canUndo = ($t.shared -eq $r.shared)   # 自分用⇔共有の切り替えは戻せない
@@ -3764,12 +4088,6 @@ function Apply-RowScale($row) {
     $t.labelHost.Padding = New-Object System.Windows.Forms.Padding(0, $pad, 0, 0)
     $t.num.Font = $script:zSmall
     $t.num.Padding = New-Object System.Windows.Forms.Padding(0, ($pad + 1), 0, 0)
-    $t.edit.Width = Z 30
-    $t.edit.Font = $script:zIconS
-    $t.edit.Padding = New-Object System.Windows.Forms.Padding(0, [Math]::Max(0, $pad - 3), 0, 0)
-    $t.del.Width = Z 30
-    $t.del.Font = $script:zDel
-    $t.del.Padding = New-Object System.Windows.Forms.Padding(0, [Math]::Max(0, $pad - 5), 0, 0)
     $t.clip.Font = $script:zToggle
     $t.clip.Padding = New-Object System.Windows.Forms.Padding(0, $pad, 0, 0)
     $t.flashLbl.Font = $script:zTag
@@ -3853,7 +4171,6 @@ $zoomFilter.OnCopy = [Func[bool]]{
 # ---------- 「〇〇 が入力中…」 ----------
 # 共有の項目を書いているあいだ、共有フォルダの typing\<名前>.txt に「名前・時刻・何を・共有範囲」を書く（2秒に1回まで）。
 # 他の人の付箋はそれを読んで一番下に表示する。8秒書き込みがなければ消える。自分用の項目の入力は知らせない。
-$typingDir = if ($sharingOn) { Join-Path (Split-Path $sharedFile -Parent) 'typing' } else { '' }
 $script:lastTypingSent = [datetime]::MinValue
 $script:typingPeople = @()
 $script:typingDots = 0
@@ -3863,91 +4180,130 @@ function Get-TypingFile([string]$name) {
     return Join-Path $typingDir ([regex]::Replace($name, '[\\/:*?"<>|]', '_') + '.txt')
 }
 
-function Send-Typing([string]$what, [string]$scope) {
-    if (-not $sharingOn) { return }
+# 入力中・編集中を知らせる。$id は編集している項目（新しい項目を書いているときは空）。-Force は間隔に関係なく書く（編集画面を開いている間の知らせ直し）
+$script:typingDirReady = $false
+function Send-Typing([string]$what, [string]$scope, [string]$id = '', [switch]$Force) {
+    if (-not $sharingOn -or -not [NetWatch]::IsOnline($typingDir)) { return }
     $now = [datetime]::UtcNow
-    if (($now - $script:lastTypingSent).TotalSeconds -lt 2) { return }
+    if (-not $Force -and ($now - $script:lastTypingSent).TotalSeconds -lt 1.5) { return }
     $script:lastTypingSent = $now
     try {
-        if (-not (Test-Path -LiteralPath $typingDir)) { New-Item -ItemType Directory -Path $typingDir -Force | Out-Null }
-        $line = (@($script:me, $now.ToString('o'), $what, $scope) | ForEach-Object { ConvertTo-Field ([string]$_) }) -join "`t"
+        if (-not $script:typingDirReady) {
+            if (-not [System.IO.Directory]::Exists($typingDir)) { [System.IO.Directory]::CreateDirectory($typingDir) | Out-Null }
+            $script:typingDirReady = $true
+        }
+        $line = (@($script:me, $now.ToString('o'), $what, $scope, $id) | ForEach-Object { ConvertTo-Field ([string]$_) }) -join "`t"
         [System.IO.File]::WriteAllText((Get-TypingFile $script:me), $line, $utf8Bom)
     } catch { }
 }
 
 function Get-ScopeString($scope) { $s = @(@($scope) | Where-Object { $_ }); if ($s.Count) { return ($s -join ',') } return '全員' }
 
-function Send-TypingForRow($row) {
-    if ($row -and $row.Tag.shared) { Send-Typing (Get-DisplayText $row.Tag) (Get-ScopeString $row.Tag.scope) }
+function Send-TypingForRow($row, [switch]$Force) {
+    if ($row -and $row.Tag.shared) { Send-Typing (Get-DisplayText $row.Tag) (Get-ScopeString $row.Tag.scope) $row.Tag.id -Force:$Force }
 }
 
 function Clear-MyTyping {
-    if (-not $sharingOn) { return }
+    if (-not $sharingOn -or -not [NetWatch]::IsOnline($typingDir)) { return }
     $script:lastTypingSent = [datetime]::MinValue
-    try { Remove-Item -LiteralPath (Get-TypingFile $script:me) -Force -ErrorAction SilentlyContinue } catch { }
+    try { [System.IO.File]::Delete((Get-TypingFile $script:me)) } catch { }
 }
 
+# 編集・進捗の画面を開いている間は、2 秒ごとに「編集中」を知らせ直す（8 秒で消えるため）
+$script:editingRow = $null
+$editHeartbeat = New-Object System.Windows.Forms.Timer
+$editHeartbeat.Interval = 2000
+$editHeartbeat.Add_Tick({ if ($script:editingRow -and -not $script:editingRow.IsDisposed) { Send-TypingForRow $script:editingRow -Force } })
+function Start-EditNotice($row) {
+    if (-not $row -or -not $row.Tag.shared) { return }
+    $script:editingRow = $row
+    Send-TypingForRow $row -Force
+    $editHeartbeat.Start()
+}
+function Stop-EditNotice {
+    $editHeartbeat.Stop()
+    $script:editingRow = $null
+    Clear-MyTyping
+}
+
+# 他の人の「入力中・編集中」を見張りの結果から作る（画面ではファイルを読まない）
+$script:typingPeople = @()
+$script:editingKey = ''
 function Update-TypingIndicator([switch]$Read) {
     if (-not $sharingOn) { return }
     if ($Read) {
         $list = @()
-        try {
-            if (Test-Path -LiteralPath $typingDir) {
-                foreach ($f in @(Get-ChildItem -LiteralPath $typingDir -Filter '*.txt' -File)) {
-                    $p = ([System.IO.File]::ReadAllText($f.FullName, [System.Text.Encoding]::UTF8)).Trim().Split("`t")
-                    if ($p.Count -lt 2) { continue }
-                    $name = ConvertFrom-Field $p[0]
-                    if (-not $name -or $name -eq $script:me) { continue }
-                    $at = [datetime]::Parse($p[1], [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime()
-                    if (([datetime]::UtcNow - $at).TotalSeconds -gt 8) { continue }   # 止まって8秒たったら消す
-                    $sc = @((ConvertFrom-Field $(if ($p.Count -ge 4) { $p[3] } else { '' })) -split ',' | Where-Object { $_ })
-                    if ($sc.Count -and $sc -notcontains '全員' -and $sc -notcontains $script:me) { continue }   # 共有範囲外の人には出さない
-                    $list += [pscustomobject]@{ name = $name; what = $(if ($p.Count -ge 3) { ConvertFrom-Field $p[2] } else { '' }) }
-                }
-            }
-        } catch { }
+        $editing = @{}
+        foreach ($text in [NetWatch]::Typing) {
+            try {
+                $p = $text.Trim().TrimStart([char]0xFEFF).Split("`t")
+                if ($p.Count -lt 2) { continue }
+                $name = ConvertFrom-Field $p[0]
+                if (-not $name -or $name -eq $script:me) { continue }
+                $at = [datetime]::Parse($p[1], [System.Globalization.CultureInfo]::InvariantCulture, [System.Globalization.DateTimeStyles]::RoundtripKind).ToUniversalTime()
+                if (([datetime]::UtcNow - $at).TotalSeconds -gt 8) { continue }   # 止まって8秒たったら消す
+                $sc = @((ConvertFrom-Field $(if ($p.Count -ge 4) { $p[3] } else { '' })) -split ',' | Where-Object { $_ })
+                if ($sc.Count -and $sc -notcontains '全員' -and $sc -notcontains $script:me) { continue }   # 共有範囲外の人には出さない
+                $id = if ($p.Count -ge 5) { ConvertFrom-Field $p[4] } else { '' }
+                $list += [pscustomobject]@{ name = $name; what = $(if ($p.Count -ge 3) { ConvertFrom-Field $p[2] } else { '' }); id = $id }
+                if ($id) { $editing[$id] = $name }
+            } catch { }
+        }
         $script:typingPeople = $list
+        # 編集中の項目が変わったら、その行の色と「〇〇が編集中…」を直す
+        $key = (@($editing.Keys | Sort-Object | ForEach-Object { "$_=$($editing[$_])" }) -join ';')
+        if ($key -ne $script:editingKey) {
+            $script:editingKey = $key
+            foreach ($r in $flow.Controls) {
+                $who = [string]$editing[$r.Tag.id]
+                if ([string]$r.Tag.editingBy -ne $who) { $r.Tag.editingBy = $who; Update-Row $r }
+            }
+        }
     }
     $people = @($script:typingPeople)
     # 入力中の通知に加えて、直近（数秒以内）に変更した人も「入力中」として出す
     $now = Get-Date
     foreach ($n in @($script:recentEditors.Keys)) {
         if ($now -ge $script:recentEditors[$n]) { $script:recentEditors.Remove($n); continue }
-        if (-not ($people | Where-Object { $_.name -eq $n })) { $people += [pscustomobject]@{ name = $n; what = '' } }
+        $found = $false; foreach ($x in $people) { if ($x.name -eq $n) { $found = $true; break } }
+        if (-not $found) { $people += [pscustomobject]@{ name = $n; what = ''; id = '' } }
     }
     if ($people.Count -eq 0) { if ($typingBar.Visible) { $typingBar.Visible = $false }; return }
     $script:typingDots = ($script:typingDots + 1) % 3
-    $text = (($people | ForEach-Object { "$($_.name)さん" }) -join '、') + 'が入力中' + ('・' * ($script:typingDots + 1))
-    if ($people.Count -eq 1 -and $people[0].what) { $text += '　' + $people[0].what }
+    $dots = '・' * ($script:typingDots + 1)
+    if ($people.Count -eq 1 -and $people[0].what) {
+        $text = "$($people[0].name)さんが" + $(if ($people[0].id) { "「$($people[0].what)」を編集中" } else { "追加中　$($people[0].what)" }) + $dots
+    } else {
+        $text = (($people | ForEach-Object { "$($_.name)さん" }) -join '、') + 'が入力中' + $dots
+    }
     $typingBar.Text = $text
-    $tip.SetToolTip($typingBar, (($people | ForEach-Object { "$($_.name): $($_.what)" }) -join "`n"))
+    $tip.SetToolTip($typingBar, (($people | ForEach-Object { "$($_.name): $(if ($_.id) { '編集中 ' } else { '' })$($_.what)" }) -join "`n"))
     if (-not $typingBar.Visible) { $typingBar.Visible = $true }
 }
 
-# 0.5秒ごとに点を動かし、2秒ごとに読み直す（ファイルが変わったときはすぐ読む）
+# 0.5 秒ごとに点を動かし、見張りの結果を読み直す（ファイルは見張りが 1 秒ごとに読んでいる）。
+# 共有フォルダにつながらなくなったら個人だけで使えるようにし、つながったら戻す
+$script:wasOnline = $true
 $typingTimer = New-Object System.Windows.Forms.Timer
 $typingTimer.Interval = 500
 $typingTimer.Add_Tick({
     $script:typingTicks++
-    Update-TypingIndicator -Read:($script:typingTicks % 4 -eq 0)
+    Update-TypingIndicator -Read
+    if ($sharingOn) {
+        $online = [NetWatch]::IsOnline($sharedFile)
+        if ($online -ne $script:wasOnline) { $script:wasOnline = $online; Update-OnlineState; if ($online) { Invoke-Refresh -Force } }
+    }
 })
-$script:typingWatcher = $null
-function Start-TypingWatch {
-    if (-not $sharingOn -or ($script:typingWatcher -and $script:typingWatcher.EnableRaisingEvents)) { return }
-    try {
-        if (-not (Test-Path -LiteralPath $typingDir)) { New-Item -ItemType Directory -Path $typingDir -Force | Out-Null }
-        $w = New-Object System.IO.FileSystemWatcher($typingDir, '*.txt')
-        $w.NotifyFilter = [System.IO.NotifyFilters]'LastWrite, FileName, Size'
-        $w.SynchronizingObject = $form
-        $w.Add_Changed({ Update-TypingIndicator -Read })
-        $w.Add_Created({ Update-TypingIndicator -Read })
-        $w.Add_Deleted({ Update-TypingIndicator -Read })
-        $w.Add_Error({ param($s, $e) $s.EnableRaisingEvents = $false })
-        $w.EnableRaisingEvents = $true
-        $script:typingWatcher = $w
-    } catch { }
-}
+function Start-TypingWatch { }   # 見張り（NetWatch）が読むので、ここでは何もしない
 
+# 共有フォルダにつながっていないときは個人だけ（「共有」ボタンを押せなくし、件数のところに ⚠ で知らせる）
+function Update-OnlineState {
+    if (-not $sharingOn) { return }
+    if ([NetWatch]::IsOnline($sharedFile)) { $script:readErrors.Remove('接続') }
+    else { $script:readErrors['接続'] = "共有フォルダにつながっていません。今は個人（自分用）だけ使えます。つながると自動で共有も使えるようになります。`n$(Split-Path $sharedFile -Parent)" }
+    Update-AddButtons
+    Update-Totals
+}
 # ---------- 元に戻す・やり直す（↶ ↷ / Ctrl＋Z・Ctrl＋Y） ----------
 # 操作ごとに「変える前」と「変えた後」の項目の内容を覚えておき、戻すときは前の内容、やり直すときは後の内容に置き換える。
 # 内容が $null は「その項目がない」状態（追加の前・削除の後）。自分用⇔共有の切り替えは戻せない。
@@ -4117,6 +4473,7 @@ function Update-UndoButtons {
 # ---------- 複数選択と一括操作（Ctrl＋左クリックで選び、右クリックで一括操作） ----------
 $selectColor = New-Color 255 222 150    # Ctrl＋クリックで選んだ行の色
 $addedColor = New-Color 255 236 160     # 追加したばかりの行の色（10秒）
+$editingColor = New-Color 214 232 255   # 他の人が編集中の行の色
 $currentColor = New-Color 222 245 215   # 1回クリックした「今の行」の色（薄い緑）
 $script:currentRow = $null
 # キーボードで行を移る: 表示中の行（上から順）・行を選んで文字欄にフォーカス・上下に移動
@@ -4612,173 +4969,6 @@ $miRefresh.Add_Click({ Invoke-Refresh -Force })
 $reloadFlash = New-Object System.Windows.Forms.Timer
 $reloadFlash.Interval = 400
 $reloadFlash.Add_Tick({ $reloadFlash.Stop(); Update-ReloadButton })
-# ---------- スプラッシュ（起動時と ⟳ のとき） ----------
-# 奥からハリセンボンが泳いできて（小さく薄い → 大きくはっきり、ゆらゆら）、アプリ名がオレンジ→赤のグラデーションで出てくる。
-# 2 秒ほどで消える。クリックするとすぐ消える。$onDone は消えたあとに呼ぶ
-$script:splash = $null
-$script:splashIcon = $null
-$script:splashOverlay = $null
-# -Overlay: 付箋全体にグレーの膜をかぶせて、スプラッシュが消えるまで後ろを触れないようにする（⟳ で読み直すとき）
-function Show-Splash([scriptblock]$onDone, [switch]$Overlay) {
-    if ($script:splash -and -not $script:splash.IsDisposed) { $script:splash.Close() }
-    if (-not $script:splashIcon) { $script:splashIcon = Get-AppIconBitmap 256 }
-    if ($Overlay -and $form.Visible) {
-        $ov = New-Object System.Windows.Forms.Form
-        $ov.FormBorderStyle = 'None'
-        $ov.ShowInTaskbar = $false
-        $ov.StartPosition = 'Manual'
-        $ov.BackColor = [System.Drawing.Color]::FromArgb(60, 60, 60)
-        $ov.Opacity = 0.55
-        $ov.Bounds = $form.Bounds
-        $ov.TopMost = $form.TopMost
-        $ov.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
-        $ov.Show($form)   # 付箋の上に重ねる（付箋といっしょに前後する）
-        $ov.Refresh()
-        $script:splashOverlay = $ov
-    }
-    $sp = New-Object System.Windows.Forms.Form
-    $sp.FormBorderStyle = 'None'
-    $sp.ShowInTaskbar = $false
-    $sp.TopMost = $true
-    $sp.StartPosition = 'Manual'
-    $sp.BackColor = $noteColor
-    $w = Z 340; $h = Z 230
-    $sp.Size = New-Object System.Drawing.Size($w, $h)
-    # 付箋の真ん中（付箋が画面に無いときは画面の真ん中）
-    $b = $form.Bounds
-    $area = [System.Windows.Forms.Screen]::FromRectangle($b).WorkingArea
-    $cx = $b.X + [int]($b.Width / 2); $cy = $b.Y + [int]($b.Height / 2)
-    if (-not $area.Contains($cx, $cy)) { $cx = $area.X + [int]($area.Width / 2); $cy = $area.Y + [int]($area.Height / 2) }
-    $sp.Location = New-Object System.Drawing.Point(($cx - [int]($w / 2)), ($cy - [int]($h / 2)))
-    # 角を丸く
-    $path = New-Object System.Drawing.Drawing2D.GraphicsPath
-    $r = Z 24
-    $path.AddArc(0, 0, $r, $r, 180, 90); $path.AddArc($w - $r - 1, 0, $r, $r, 270, 90)
-    $path.AddArc($w - $r - 1, $h - $r - 1, $r, $r, 0, 90); $path.AddArc(0, $h - $r - 1, $r, $r, 90, 90); $path.CloseFigure()
-    $sp.Region = New-Object System.Drawing.Region($path)
-    $sp.GetType().GetProperty('DoubleBuffered', [System.Reflection.BindingFlags]'NonPublic, Instance').SetValue($sp, $true, $null)   # ちらつかないように
-    $sp.Tag = @{ start = 0; done = $onDone; finished = $false; font = (New-Object System.Drawing.Font('Segoe UI', [single](26 * $script:zoom), [System.Drawing.FontStyle]::Bold)); sub = (New-Object System.Drawing.Font('Yu Gothic UI', [single](9 * $script:zoom))) }
-
-    $sp.Add_Paint({
-        param($s, $e)
-        $g = $e.Graphics
-        $g.SmoothingMode = 'AntiAlias'; $g.InterpolationMode = 'HighQualityBicubic'; $g.TextRenderingHint = 'AntiAliasGridFit'
-        $W = $s.ClientSize.Width; $H = $s.ClientSize.Height
-        if (-not $s.Tag.start) { $s.Tag.start = [Environment]::TickCount }   # 最初に描いたときから数える（起動が重くても最初から見えるように）
-        $t = [Environment]::TickCount - $s.Tag.start
-        # ふち
-        $pen = New-Object System.Drawing.Pen($barColor, [single](Z 3)); $g.DrawRectangle($pen, 1, 1, $W - 3, $H - 3); $pen.Dispose()
-
-        # 1) 魚: 0〜1300ms で奥から手前へ（大きさ 0.06→1、薄い→はっきり）。右上の奥から、ゆらゆら揺れながら真ん中へ
-        $p = [Math]::Min(1.0, $t / 1300.0)
-        $ease = $p * $p * (3 - 2 * $p)   # ゆっくり始まって、ゆっくり止まる
-        $full = [Math]::Min($W, $H) * 0.52
-        $size = $full * (0.06 + 0.94 * $ease)
-        $fx = $W / 2 + ($W * 0.34) * (1 - $ease) + [Math]::Sin($t / 110.0) * (Z 12) * (1 - $ease)
-        $fy = $H * 0.40 - ($H * 0.28) * (1 - $ease) + [Math]::Sin($t / 160.0) * (Z 3)
-        $angle = [Math]::Sin($t / 120.0) * 14 * (1 - $ease) + [Math]::Sin($t / 260.0) * 3
-        $alpha = [single](0.05 + 0.95 * $ease)
-        if ($script:splashIcon) {
-            $state = $g.Save()
-            $g.TranslateTransform([single]$fx, [single]$fy)
-            $g.RotateTransform([single]$angle)
-            $cm = New-Object System.Drawing.Imaging.ColorMatrix
-            $cm.Matrix33 = $alpha
-            $ia = New-Object System.Drawing.Imaging.ImageAttributes
-            $ia.SetColorMatrix($cm)
-            $dest = New-Object System.Drawing.Rectangle([int](-$size / 2), [int](-$size / 2), [int]$size, [int]$size)
-            $g.DrawImage($script:splashIcon, $dest, 0, 0, $script:splashIcon.Width, $script:splashIcon.Height, [System.Drawing.GraphicsUnit]::Pixel, $ia)
-            $ia.Dispose()
-            $g.Restore($state)
-        }
-
-        # 2) アプリ名: 1050ms から左から現れる（オレンジ→赤）。そのあと明るい筋が左から右へ流れる
-        if ($t -gt 1050) {
-            $font = $s.Tag.font
-            $tw = $g.MeasureString($appTitle, $font).Width
-            $th = $font.Height
-            $tx = [single](($W - $tw) / 2); $ty = [single]($H * 0.70 - $th / 2)
-            $reveal = [Math]::Min(1.0, ($t - 1050) / 450.0)
-            $clip = New-Object System.Drawing.RectangleF($tx, $ty, [single]($tw * $reveal + 2), [single]$th)
-            $rect = New-Object System.Drawing.RectangleF($tx, $ty, [single][Math]::Max(1, $tw), [single]$th)
-            $br = New-Object System.Drawing.Drawing2D.LinearGradientBrush($rect, $titleColorA, $titleColorB, [System.Drawing.Drawing2D.LinearGradientMode]::Horizontal)
-            $state = $g.Save()
-            $g.SetClip($clip)
-            $g.DrawString($appTitle, $font, $br, $tx, $ty)
-            # 光の筋（1550〜2150ms）
-            $sweep = ($t - 1550) / 600.0
-            if ($sweep -gt 0 -and $sweep -lt 1) {
-                $sx = $tx - $tw * 0.3 + ($tw * 1.6) * $sweep
-                $band = New-Object System.Drawing.RectangleF([single]($sx - $tw * 0.15), $ty, [single]($tw * 0.3), [single]$th)
-                $shine = New-Object System.Drawing.Drawing2D.LinearGradientBrush($band, [System.Drawing.Color]::FromArgb(0, 255, 255, 255), [System.Drawing.Color]::FromArgb(0, 255, 255, 255), [System.Drawing.Drawing2D.LinearGradientMode]::Horizontal)
-                $blend = New-Object System.Drawing.Drawing2D.ColorBlend(3)
-                $blend.Colors = @([System.Drawing.Color]::FromArgb(0, 255, 240, 200), [System.Drawing.Color]::FromArgb(170, 255, 245, 210), [System.Drawing.Color]::FromArgb(0, 255, 240, 200))
-                $blend.Positions = [single[]]@(0, 0.5, 1)
-                $shine.InterpolationColors = $blend
-                $gp = New-Object System.Drawing.Drawing2D.GraphicsPath
-                $gp.AddString($appTitle, $font.FontFamily, [int]$font.Style, [single]($g.DpiY * $font.SizeInPoints / 72), (New-Object System.Drawing.PointF($tx, $ty)), [System.Drawing.StringFormat]::GenericDefault)
-                $g.SetClip($gp, [System.Drawing.Drawing2D.CombineMode]::Intersect)
-                $g.FillRectangle($shine, $band)
-                $gp.Dispose(); $shine.Dispose()
-            }
-            $g.Restore($state)
-            $br.Dispose()
-            # ふりがな
-            if ($t -gt 1400) {
-                $a = [int](255 * [Math]::Min(1.0, ($t - 1400) / 300.0))
-                $sb = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb($a, 140, 110, 60))
-                $sf = New-Object System.Drawing.StringFormat; $sf.Alignment = 'Center'
-                $g.DrawString('ハリーマー', $s.Tag.sub, $sb, (New-Object System.Drawing.RectangleF(0, [single]($ty + $th - 2), [single]$W, [single]($s.Tag.sub.Height + 4))), $sf)
-                $sb.Dispose(); $sf.Dispose()
-            }
-        }
-    })
-
-    $timer = New-Object System.Windows.Forms.Timer
-    $timer.Interval = 15
-    $timer.Tag = $sp
-    $timer.Add_Tick({
-        param($s, $e)
-        $f = $s.Tag
-        if ($f.IsDisposed) { $s.Stop(); $s.Dispose(); return }
-        if (-not $f.Tag.start) { $f.Invalidate(); return }   # まだ一度も描いていない
-        $t = [Environment]::TickCount - $f.Tag.start
-        if ($t -gt 2300) { $f.Opacity = [Math]::Max(0.0, 1 - ($t - 2300) / 300.0) }   # 最後の 0.3 秒で消える
-        if ($t -gt 2600) { $s.Stop(); $s.Dispose(); $f.Close(); return }
-        $f.Invalidate()
-    })
-    $finish = {
-        param($s, $e)
-        $f = if ($s -is [System.Windows.Forms.Form]) { $s } else { $s.FindForm() }
-        if ($f.Tag.finished) { return }
-        $f.Tag.finished = $true
-        try { $f.Tag.font.Dispose(); $f.Tag.sub.Dispose() } catch { }
-        if ($script:splashOverlay -and -not $script:splashOverlay.IsDisposed) { $script:splashOverlay.Close(); $script:splashOverlay.Dispose() }   # グレーの膜も消す
-        $script:splashOverlay = $null
-        $form.Activate()
-        if ($f.Tag.done) { try { & $f.Tag.done } catch { } }
-    }
-    $sp.Add_FormClosed($finish)
-    $sp.Add_Click({ param($s, $e) $s.Close() })   # クリックですぐ閉じる
-    $script:splash = $sp
-    $sp.Show()
-    $timer.Start()
-}
-
-# 起動時: 付箋は見えないようにしておき、スプラッシュが終わったら少しずつ出す
-function Show-MainAfterSplash {
-    $form.Activate()
-    $txtInput.Focus() | Out-Null
-    $fade = New-Object System.Windows.Forms.Timer
-    $fade.Interval = 15
-    $fade.Add_Tick({
-        param($s, $e)
-        $form.Opacity = [Math]::Min(1.0, $form.Opacity + 0.12)
-        if ($form.Opacity -ge 1.0) { $s.Stop(); $s.Dispose() }
-    })
-    $fade.Start()
-}
-
 $btnReload.Add_Click({
     if ($script:updateReady -and (Test-UpdateAvailable)) { Invoke-UpdateRestart; return }   # 新しい版があるときは、更新して再起動
     try { Show-Splash $null -Overlay; $script:splash.Refresh() }   # 読み直しのあいだ、付箋にグレーの膜をかぶせてスプラッシュを出す
@@ -4862,6 +5052,7 @@ $script:updateReady = $false
 $script:updateCheckIn = 5   # 次の確認までの秒（起動して少ししてから最初の確認）
 function Test-UpdateAvailable {
     if (-not $script:updateSource) { return $false }
+    if (-not [NetWatch]::IsOnline($script:updateSource)) { return $false }   # 共有フォルダに届かないときは調べない（待たない）
     try {
         if (-not (Test-Path -LiteralPath $script:updateSource)) { return $false }
         return ([System.IO.File]::GetLastWriteTimeUtc($script:updateSource) -gt [System.IO.File]::GetLastWriteTimeUtc($IconSource).AddSeconds(2))
@@ -4988,13 +5179,18 @@ if (Test-Path -LiteralPath $personalFile) {
         }
     } catch { }
 }
+Step-Splash
+$script:deferHeights = $true   # 読み込み中は行の高さを測らない（絞り込みのあと、見える行だけ測る）
 Update-FromStore $false -Force -Initial | Out-Null
 Update-FromStore $true -Force -Initial | Out-Null
 Add-KeyStatsFromRows
 Update-InAssigneeItems   # 入力欄の担当・サブの一覧（メンバーを読み込んだあと）
 
 Sort-Rows
-Apply-Filter
+Apply-Filter                      # どの行を見せるか決める
+$script:deferHeights = $false
+Apply-Filter                      # 見える行だけ高さを測る
+Update-OnlineState                # 共有フォルダにつながっていなければ個人だけ
 Reset-InputOptions
 Update-PinButton
 $script:loading = $false
@@ -5029,7 +5225,9 @@ if ($script:updateSource) { $updateTimer.Start() }
 
 $form.Add_Shown({
     # 起動時のスプラッシュ。うまく出せなかったときはすぐ付箋を出す（付箋が見えないままにならないように）
-    try { Show-Splash { Show-MainAfterSplash } } catch { $form.Opacity = 1 }
+    $script:mainShown = $true
+    if ($script:splashFinished -or -not $script:splash -or $script:splash.IsDisposed) { Show-MainAfterSplash }
+    $idleHeights.Start()   # 隠れている行の高さを少しずつ測っておく
     $safety = New-Object System.Windows.Forms.Timer   # 念のため: 4 秒たっても見えていなければ出す
     $safety.Interval = 4000
     $safety.Add_Tick({ param($s, $e) $s.Stop(); $s.Dispose(); if ($form.Opacity -lt 1) { $form.Opacity = 1 } })
