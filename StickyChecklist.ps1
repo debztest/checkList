@@ -4121,9 +4121,25 @@ $reloadFlash.Add_Tick({ $reloadFlash.Stop(); Update-ReloadButton })
 # 2 秒ほどで消える。クリックするとすぐ消える。$onDone は消えたあとに呼ぶ
 $script:splash = $null
 $script:splashIcon = $null
-function Show-Splash([scriptblock]$onDone) {
+$script:splashOverlay = $null
+# -Overlay: 付箋全体にグレーの膜をかぶせて、スプラッシュが消えるまで後ろを触れないようにする（⟳ で読み直すとき）
+function Show-Splash([scriptblock]$onDone, [switch]$Overlay) {
     if ($script:splash -and -not $script:splash.IsDisposed) { $script:splash.Close() }
     if (-not $script:splashIcon) { $script:splashIcon = Get-AppIconBitmap 256 }
+    if ($Overlay -and $form.Visible) {
+        $ov = New-Object System.Windows.Forms.Form
+        $ov.FormBorderStyle = 'None'
+        $ov.ShowInTaskbar = $false
+        $ov.StartPosition = 'Manual'
+        $ov.BackColor = [System.Drawing.Color]::FromArgb(60, 60, 60)
+        $ov.Opacity = 0.55
+        $ov.Bounds = $form.Bounds
+        $ov.TopMost = $form.TopMost
+        $ov.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
+        $ov.Show($form)   # 付箋の上に重ねる（付箋といっしょに前後する）
+        $ov.Refresh()
+        $script:splashOverlay = $ov
+    }
     $sp = New-Object System.Windows.Forms.Form
     $sp.FormBorderStyle = 'None'
     $sp.ShowInTaskbar = $false
@@ -4241,6 +4257,9 @@ function Show-Splash([scriptblock]$onDone) {
         if ($f.Tag.finished) { return }
         $f.Tag.finished = $true
         try { $f.Tag.font.Dispose(); $f.Tag.sub.Dispose() } catch { }
+        if ($script:splashOverlay -and -not $script:splashOverlay.IsDisposed) { $script:splashOverlay.Close(); $script:splashOverlay.Dispose() }   # グレーの膜も消す
+        $script:splashOverlay = $null
+        $form.Activate()
         if ($f.Tag.done) { try { & $f.Tag.done } catch { } }
     }
     $sp.Add_FormClosed($finish)
@@ -4266,7 +4285,8 @@ function Show-MainAfterSplash {
 
 $btnReload.Add_Click({
     if ($script:updateReady -and (Test-UpdateAvailable)) { Invoke-UpdateRestart; return }   # 新しい版があるときは、更新して再起動
-    try { Show-Splash $null; $script:splash.Refresh() } catch { }   # 読み直しのあいだスプラッシュを出す
+    try { Show-Splash $null -Overlay; $script:splash.Refresh() }   # 読み直しのあいだ、付箋にグレーの膜をかぶせてスプラッシュを出す
+    catch { if ($script:splashOverlay -and -not $script:splashOverlay.IsDisposed) { $script:splashOverlay.Close() } }   # うまく出せなければ膜を外す（触れないままにしない）
     $btnReload.BackColor = $pinColor
     $btnReload.Refresh()
     Invoke-Refresh -Force
