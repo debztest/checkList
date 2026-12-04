@@ -112,7 +112,8 @@ id  完了  重要  期日  時刻  ステータス  案件  内容  詳細メ�
 | `Setup.cs` | インストーラー `StickyChecklistSetup.exe` のソース |
 | `Shortcut.cs` | ショートカット作成（両方の exe で共通） |
 | `build.ps1` | exe を作り直すスクリプト |
-| `StickyChecklist.ico` | アイコン |
+| `StickyChecklist.ico` | アイコン（ハリセンボン。16〜256px） |
+| `HarryMarr.png` | アイコンの元の絵（背景透明） |
 
 ## ビルド
 
