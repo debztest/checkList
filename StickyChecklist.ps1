@@ -206,7 +206,8 @@ $themes = [ordered]@{
     '青紫'     = @((New-Rgb 233 228 255), (New-Rgb 192 182 246), (New-Rgb 152 137 226), (New-Rgb 245 242 255), [System.Drawing.Color]::Black, (New-Rgb 80 65 135))
     'オレンジ' = @((New-Rgb 255 232 208), (New-Rgb 250 192 132), (New-Rgb 236 152 82), (New-Rgb 255 244 232), [System.Drawing.Color]::Black, (New-Rgb 125 75 30))
 }
-$script:themeName = '黄色'
+$script:themeName = '白'   # 標準
+$script:themeChosen = $false   # 自分で選んだか（選んでいなければ標準の白）
 $font      = New-Object System.Drawing.Font('Yu Gothic UI', 10)
 $fontDone  = New-Object System.Drawing.Font('Yu Gothic UI', 10, [System.Drawing.FontStyle]::Strikeout)
 $fontBar   = New-Object System.Drawing.Font('Yu Gothic UI', 9, [System.Drawing.FontStyle]::Bold)
@@ -1228,10 +1229,10 @@ function Show-SettingsMenu {
         $b1 = New-Object System.Drawing.SolidBrush($c[0]); $g.FillRectangle($b1, 1, 1, 14, 14); $b1.Dispose()
         $pn = New-Object System.Drawing.Pen($c[1], 2); $g.DrawRectangle($pn, 1, 1, 13, 13); $pn.Dispose()
         $g.Dispose()
-        $mi = New-Object System.Windows.Forms.ToolStripMenuItem($(if ($name -eq '黄色') { '黄色（標準）' } else { $name }), $sw)
+        $mi = New-Object System.Windows.Forms.ToolStripMenuItem($(if ($name -eq '白') { '白（標準）' } else { $name }), $sw)
         $mi.Tag = $name
         $mi.Checked = ($name -eq $script:themeName)
-        $mi.Add_Click({ param($s, $e) Set-Theme ([string]$s.Tag); Save-Data })
+        $mi.Add_Click({ param($s, $e) $script:themeChosen = $true; Set-Theme ([string]$s.Tag); Save-Data })
         $m.Items.Add($mi) | Out-Null
     }
     $m.Add_Closed({ param($s, $e) $s.BeginInvoke([Action]{ $s.Dispose() }.GetNewClosure()) | Out-Null })
@@ -1290,10 +1291,12 @@ function Reset-InputOptions {
 
 # ---------- 右クリックメニュー ----------
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
+$miEdit = $menu.Items.Add('編集')
+$miDel  = $menu.Items.Add('削除')
+$menu.Items.Add('-') | Out-Null
 $miCopySel = $menu.Items.Add('選択した文字をコピー')
 $miCopyAll = $menu.Items.Add('内容をすべてコピー')
 $menu.Items.Add('-') | Out-Null
-$miEdit = $menu.Items.Add('編集')
 $miProgress = $menu.Items.Add('進捗・履歴…（ステータスとコメントを記録）')
 $miStatus = New-Object System.Windows.Forms.ToolStripMenuItem('ステータスをすぐ変える')
 foreach ($st in $statusList) {
@@ -1305,8 +1308,6 @@ foreach ($st in $statusList) {
 $menu.Items.Add($miStatus) | Out-Null
 $miAttach = $menu.Items.Add('ファイルを添付…')
 $miOpenFolder = $menu.Items.Add('添付フォルダを開く')
-$menu.Items.Add('-') | Out-Null
-$miDel  = $menu.Items.Add('削除')
 $menu.Add_Opening({
     param($s, $e)
     $row = Get-RowOf $menu.SourceControl
@@ -2321,7 +2322,15 @@ function New-Row {
     $row = New-Object System.Windows.Forms.Panel
     $row.Height = 28
     $row.Width = (Get-RowWidth)
-    $row.Margin = New-Object System.Windows.Forms.Padding(2, 1, 2, 1)
+    $row.Margin = New-Object System.Windows.Forms.Padding(2, 0, 2, 0)
+    $row.Padding = New-Object System.Windows.Forms.Padding(0, 0, 0, 1)   # 下の 1px に区切り線を描く
+    $row.Add_Paint({
+        param($s, $e)
+        $c = if ($script:isDark) { [System.Drawing.Color]::FromArgb(75, 75, 80) } else { [System.Drawing.Color]::FromArgb(215, 215, 215) }
+        $pen = New-Object System.Drawing.Pen($c, 1)
+        $e.Graphics.DrawLine($pen, 0, $s.Height - 1, $s.Width, $s.Height - 1)
+        $pen.Dispose()
+    })
 
     # □ だけのチェックボックス（文字は隣のラベル。チェックボックスの文字は折り返し幅が読めず高さを合わせられないため）
     $cb = New-Object System.Windows.Forms.CheckBox
@@ -2590,8 +2599,7 @@ function New-Row {
     $row.Controls.Add($roleLbl)    # ステータスの左に「Main:〇〇 Sub:〇〇」
     $row.Controls.Add($statusBox)
     $row.Controls.Add($dueBox)
-    $row.Controls.Add($edit)
-    $row.Controls.Add($del)
+    # ✎ と × は置かない（右クリックの「編集」「削除」から）
     $row.Controls.Add($toggle)
     $row.Controls.Add($shareBadge)
     $row.Controls.Add($badge)
@@ -2872,6 +2880,7 @@ function Save-Data {
         }
         keyStats = @($script:keyStats.GetEnumerator() | ForEach-Object { [pscustomobject]@{ key = $_.Key; count = $_.Value.count; last = $_.Value.last } })
         theme = $script:themeName   # 背景色（人ごと）
+        themeChosen = $script:themeChosen
     }
     $json = ConvertTo-Json $obj -Depth 5
     try { [System.IO.File]::WriteAllText($dataFile, $json, (New-Object System.Text.UTF8Encoding($false))) } catch { }
@@ -4573,7 +4582,7 @@ if (Test-Path $dataFile) {
         }
         foreach ($k in @($d.keyStats)) { if ($k.key) { $script:keyStats[[string]$k.key] = [pscustomobject]@{ count = [int]$k.count; last = [string]$k.last } } }
         if ($d.zoom) { $script:zoom = [Math]::Max(0.7, [Math]::Min(2.0, [double]$d.zoom)); Set-ListFonts }   # 前回の文字の大きさ
-        if ($d.theme) { $script:themeName = [string]$d.theme }   # 前回の背景色
+        if ($d.theme -and $d.themeChosen) { $script:themeName = [string]$d.theme; $script:themeChosen = $true }   # 自分で選んだ背景色
     } catch { }
 }
 Set-Theme $script:themeName
